@@ -14,7 +14,7 @@ const int COLLISION_FILTER_OBSTACLE		  = 0b00100;
 const int COLLISION_KILLER				  = 0b01000;
 
 const int ENTITY_COUNT = 1000;
-const float ball_radius          = 0.4f;
+const float ball_radius          = 0.3f;
 /*const float launcher_width       = 1.0f;
 const float launcher_height      = 3.0f;   // height of the launcher when it is not charged
 const float launcher_compression = 1.8f;   // how much the launcher shrinks at maximum charge
@@ -240,18 +240,24 @@ static b2BodyId create_kill_zone(PinballGameState* state, vec2f position, vec2f 
 	return entity->body_id;
 }
 
-static b2BodyId create_new_ball(PinballGameState* state, EngineContext * context, vec2f position, optional<float> rotation = 0)
+static b2BodyId create_new_ball(PinballGameState* state, EngineContext * context, vec2f position, float scale, optional<float> rotation = 0)
 {
 	b2BodyDef  body_def  = b2DefaultBodyDef();
     b2ShapeDef shape_def = b2DefaultShapeDef();
-    b2Circle circle		 = { { 0, 0 }, ball_radius };
+    b2Circle circle		 = { { 0, 0 }, scale };
 
 	Entity*    entity    = new Entity(PLAYERTYPE);
-	entity->transform.scale = vec2f{1, 1};
+	entity->transform.scale = vec2f{1, 1} * scale;
 	entity->transform.rotation = *rotation;
 	
-	vec2f Ssize = itu_lib_sprite_get_world_size(context, &entity->sprite, &entity->transform);
-	vec2f offset = -mul_element_wise(Ssize, entity->sprite.pivot - vec2f{ 0.5f, 0.5f });
+	itu_lib_sprite_init(
+		&entity->sprite,
+		state->atlas,
+		itu_lib_sprite_get_source_rect(6, 7, 16, 16)
+	);
+
+	vec2f size = itu_lib_sprite_get_world_size(context, &entity->sprite, &entity->transform);
+	vec2f offset = -mul_element_wise(size, entity->sprite.pivot - vec2f{ 0.5f, 0.5f });
 	circle.center = b2Vec2{offset.x, offset.y};
 
 
@@ -485,7 +491,7 @@ static void lose_life(PinballGameState* state, EngineContext * context, b2BodyId
 		SDL_Log("YOU LOSE");
 		return;
 	}
-	create_new_ball(state, context, {5.5f, 0.0f});
+	create_new_ball(state, context, {5.5f, 0.0f}, ball_radius);
 }
 
 
@@ -508,7 +514,7 @@ static void game_reset(EngineContext* context, PinballGameState* state)
 
 	// ball: dynamic body, disabled while it rests on the launcher
 
-	create_new_ball(state, context, {5.5f, 0.0f});
+	create_new_ball(state, context, {5.5f, 0.0f}, ball_radius);
 	
 	//SphereObject
 
@@ -659,6 +665,8 @@ static void game_update(EngineContext* context, PinballGameState* state)
 				}
 		}
 	}
+
+	
 }
 
 static void game_render(EngineContext* context, PinballGameState* state)
@@ -769,6 +777,18 @@ int main(void)
 				++context.physics_steps_per_frame_count;
 				context.accumulator_physics -= context.target_framerate_fixed_ns;
 			}
+		}
+
+		// entities
+		for(auto pair : state.entities)
+		{
+			Entity * entity = pair.second;
+			b2Vec2 physics_vel = b2Body_GetLinearVelocity(entity->body_id);
+			b2Vec2 physics_pos = b2Body_GetPosition(entity->body_id);
+			b2Rot  physics_rot = b2Body_GetRotation(entity->body_id);
+			entity->velocity = value_cast(vec2f, physics_vel);
+			entity->transform.position = value_cast(vec2f, physics_pos);
+			entity->transform.rotation = b2Rot_GetAngle(physics_rot);
 		}
 
 		game_render(&context, &state);
