@@ -277,11 +277,6 @@ static b2BodyId create_new_ball(PinballGameState* state, EngineContext * context
 
 	state->ball_body_id = &entity->body_id;
 
-	itu_lib_sprite_init(
-		&entity->sprite,
-		state->atlas,
-		itu_lib_sprite_get_source_rect(7, 7, 16, 16)
-	);
 	
 	return entity->body_id;
 
@@ -303,13 +298,18 @@ static b2BodyId create_score_obstacle(PinballGameState * state, EngineContext * 
 	entity->transform.rotation = 0;
 	entity->transform.position = vec2f{position.x, position.y};
 
+	itu_lib_sprite_init(
+		&entity->sprite,
+		state->atlas,
+		itu_lib_sprite_get_source_rect(7, 7, 16, 16)
+	);
+
 	vec2f size = itu_lib_sprite_get_world_size(context, &entity->sprite, &entity->transform);
 	vec2f offset = -mul_element_wise(size, entity->sprite.pivot - vec2f{ 0.5f, 0.5f });
 
 	circle.radius = scale * 0.5f;
 	circle.center = b2Vec2{offset.x, offset.y};
 	body_def.position = position;
-	entity->body_id = b2CreateBody(state->world_id, &body_def);
 
 	shape_def.density = 1;
 	if(is_sensor == true)
@@ -320,15 +320,11 @@ static b2BodyId create_score_obstacle(PinballGameState * state, EngineContext * 
 
 	shape_def.filter.categoryBits = COLLISION_FILTER_SCORE_OBSTACLE;
 
+	
+	entity->body_id = b2CreateBody(state->world_id, &body_def);
+	b2CreateCircleShape(entity->body_id, &shape_def, &circle);
 	entity_create(state, entity, entity->body_id);
 
-	b2CreateCircleShape(entity->body_id, &shape_def, &circle);
-
-	itu_lib_sprite_init(
-		&entity->sprite,
-		state->atlas,
-		itu_lib_sprite_get_source_rect(7, 7, 16, 16)
-	);	
 
 	return entity->body_id;
 
@@ -348,27 +344,26 @@ static b2BodyId create_bouncy_obstacle(PinballGameState * state, EngineContext *
 	entity->transform.rotation = 0;
 	entity->transform.position = vec2f{position.x, position.y};
 
+	itu_lib_sprite_init(
+		&entity->sprite,
+		state->atlas,
+		itu_lib_sprite_get_source_rect(7, 7, 16, 16)
+	);
+
 	vec2f size = itu_lib_sprite_get_world_size(context, &entity->sprite, &entity->transform);
 	vec2f offset = -mul_element_wise(size, entity->sprite.pivot - vec2f{ 0.5f, 0.5f });
 
 	circle.radius = scale * 0.5f;
 	circle.center = b2Vec2{offset.x, offset.y};
 	body_def.position = position;
-	entity->body_id = b2CreateBody(state->world_id, &body_def);
 
 	shape_def.density = 1;
 
 	shape_def.filter.categoryBits = COLLISION_FILTER_SCORE_OBSTACLE;
 
-	entity_create(state, entity, entity->body_id);
-
+	entity->body_id = b2CreateBody(state->world_id, &body_def);
 	b2CreateCircleShape(entity->body_id, &shape_def, &circle);
-
-	itu_lib_sprite_init(
-		&entity->sprite,
-		state->atlas,
-		itu_lib_sprite_get_source_rect(7, 7, 16, 16)
-	);	
+	entity_create(state, entity, entity->body_id);
 
 	return entity->body_id;
 }
@@ -521,8 +516,10 @@ static void game_reset(EngineContext* context, PinballGameState* state)
 	create_score_obstacle(state, context, {0, 3}, 1, 5, true);
 	create_score_obstacle(state, context, {0, 5}, 0.5f, 5, true);
 
+
 	create_bouncy_obstacle(state, context, {-3,1}, 1, 5, 5);
 	create_bouncy_obstacle(state, context, {3,1}, 1, 5, 5);
+
 
 	// walls
 
