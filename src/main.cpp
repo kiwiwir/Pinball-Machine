@@ -44,10 +44,9 @@ enum LauncherPhase
 
 enum EntityType
 {
-	BOUNCY,
-
-	DEFAULT
-
+	BOUNCY = 0,
+	PLAYERTYPE = 1,
+	DEFAULT = 2,
 };
 
 bool operator<(const b2BodyId& lhs, const b2BodyId& rhs)
@@ -247,7 +246,7 @@ static b2BodyId create_new_ball(PinballGameState* state, EngineContext * context
     b2ShapeDef shape_def = b2DefaultShapeDef();
     b2Circle circle		 = { { 0, 0 }, ball_radius };
 
-	Entity*    entity    = new Entity();
+	Entity*    entity    = new Entity(PLAYERTYPE);
 	entity->transform.scale = vec2f{1, 1};
 	entity->transform.rotation = *rotation;
 	
@@ -318,11 +317,6 @@ static b2BodyId create_score_obstacle(PinballGameState * state, EngineContext * 
 		shape_def.isSensor = true;
 		shape_def.enableSensorEvents = true;
 	}
-	else
-	{
-		shape_def.enableHitEvents = true;
-		shape_def.enableContactEvents = true;
-	}
 
 	shape_def.filter.categoryBits = COLLISION_FILTER_SCORE_OBSTACLE;
 
@@ -363,9 +357,6 @@ static b2BodyId create_bouncy_obstacle(PinballGameState * state, EngineContext *
 	entity->body_id = b2CreateBody(state->world_id, &body_def);
 
 	shape_def.density = 1;
-
-	shape_def.enableHitEvents = true;
-	shape_def.enableContactEvents = true;
 
 	shape_def.filter.categoryBits = COLLISION_FILTER_SCORE_OBSTACLE;
 
@@ -613,21 +604,30 @@ static void game_update(EngineContext* context, PinballGameState* state)
 
 		for(int i = 0; i < b2World_GetContactEvents(state->world_id).hitCount; ++i){
 			b2ContactHitEvent event = b2World_GetContactEvents(state->world_id).hitEvents[i];
-			b2Filter filter_a = b2Shape_GetFilter(event.shapeIdA);
-			b2Filter filter_b = b2Shape_GetFilter(event.shapeIdB);
-			if(filter_a.categoryBits & COLLISION_FILTER_SCORE_OBSTACLE){
-				if(state->entities[b2Shape_GetBody(event.shapeIdA)]->type == BOUNCY)
-				{
-					float strength = static_cast<Bouncy_Entity *>(state->entities[b2Shape_GetBody(event.shapeIdA)])->strength;
-					b2Body_ApplyLinearImpulse(b2Shape_GetBody(event.shapeIdB), event.normal * strength, event.point, true);
-				}
-				continue;
+			
+			b2Filter filter;
+			b2ShapeId shapedId;
+			b2ShapeId other;
+			float mod = 1.0f;
+			if(state->entities[b2Shape_GetBody(event.shapeIdA)]->type == PLAYERTYPE){
+				filter = b2Shape_GetFilter(event.shapeIdB);
+				shapedId = event.shapeIdB;
+				other = event.shapeIdA;
+				mod = -1.0f;
 			}
-			else if(filter_b.categoryBits & COLLISION_FILTER_SCORE_OBSTACLE){
-				if(state->entities[b2Shape_GetBody(event.shapeIdB)]->type == BOUNCY)
+			else{
+				filter = b2Shape_GetFilter(event.shapeIdA);
+				shapedId = event.shapeIdA;
+				other = event.shapeIdA;
+			}
+			
+			if(filter.categoryBits & COLLISION_FILTER_SCORE_OBSTACLE){
+				if(state->entities[b2Shape_GetBody(shapedId)]->type == BOUNCY)
 				{
-					float strength = static_cast<Bouncy_Entity *>(state->entities[b2Shape_GetBody(event.shapeIdB)])->strength;
-					b2Body_ApplyLinearImpulse(b2Shape_GetBody(event.shapeIdA), -event.normal * strength, event.point, true);
+					Bouncy_Entity * bouncer = static_cast<Bouncy_Entity *>(state->entities[b2Shape_GetBody(shapedId)]);
+					float strength = bouncer->strength;
+					add_score(state, bouncer->score);
+					b2Body_ApplyLinearImpulse(b2Shape_GetBody(other), mod * event.normal * strength, event.point, true);
 				}
 				continue;
 			}
@@ -638,13 +638,15 @@ static void game_update(EngineContext* context, PinballGameState* state)
 		for(int i = 0; i < b2World_GetSensorEvents(state->world_id).beginCount; ++i){
 			b2SensorBeginTouchEvent event = b2World_GetSensorEvents(state->world_id).beginEvents[i];
 			b2Filter filter_a = b2Shape_GetFilter(event.sensorShapeId);
+			
 			if(filter_a.categoryBits & COLLISION_KILLER){		
 				lose_life(state, context, b2Shape_GetBody(event.visitorShapeId));
 				continue;
 			}
 			else if(filter_a.categoryBits & COLLISION_FILTER_SCORE_OBSTACLE)
 			{
-				add_score(state, 5);
+				Score_Entity * entity = static_cast<Score_Entity *>(state->entities[b2Shape_GetBody(event.sensorShapeId)]);
+				add_score(state, entity->score);
 				continue;
 			}
 		}
