@@ -42,6 +42,14 @@ enum LauncherPhase
 	LAUNCHER_PHASE_BALL_IN_PLAY  // ball has been launched
 };
 
+enum EntityType
+{
+	BOUNCY,
+
+	DEFAULT
+
+};
+
 bool operator<(const b2BodyId& lhs, const b2BodyId& rhs)
 {
     return lhs.index1 < rhs.index1;
@@ -58,43 +66,59 @@ struct Entity
 	Transform2D transform;
 	b2BodyId    body_id;
 	vec2f       velocity;
+	EntityType	type;
+
+	Entity(optional<EntityType> type = DEFAULT){
+		this->type = type.value();
+	}
+
 };
 
 
 struct Score_Entity : Entity
 {
-	int 		score;
+	int 	score;
+
+	Score_Entity(int score) : Entity()
+	{
+		this->score = score;
+	}
 };
 
 struct Bouncy_Entity : Score_Entity
 {
-	float strength;
+	float 	strength;
+
+	Bouncy_Entity(int score, float strength) : Score_Entity(score)
+	{
+		this->strength = strength;
+		this->type = BOUNCY;
+	}
 };
 
 
 struct PinballGameState
 {
-	LauncherPhase phase;
-	bool  charging;
-	float power;
-	bool  request_reset;
+	LauncherPhase 			phase;
+	bool  					charging;
+	float 					power;
+	bool  					request_reset;
 
-	vec2f    ball_position;
-	b2BodyId* ball_body_id;
+	vec2f    				ball_position;
+	b2BodyId*			 	ball_body_id;
 
-	b2BodyId launcher_body_id;
-	b2BodyId flipper_left_id;
-	b2BodyId flipper_right_id;
+	b2BodyId 				launcher_body_id;
+	b2BodyId 				flipper_left_id;
+	b2BodyId 				flipper_right_id;
 
-	b2WorldId world_id;
-	SDL_Texture* atlas;
+	b2WorldId 				world_id;
+	SDL_Texture* 			atlas;
 
-	map<b2BodyId, Entity*> entities;
-	list<b2ShapeId> shape_ids;
-	int entities_alive_count;
-
-	int score;
-	int lives;
+	map<b2BodyId, Entity*> 	entities;
+	list<b2ShapeId>			shape_ids;
+	int 					entities_alive_count;
+	int 					score;
+	int 					lives;
 
 };
 
@@ -184,8 +208,12 @@ static b2BodyId create_static_box(PinballGameState* state, vec2f position, vec2f
 	shape_def.filter.categoryBits = COLLISION_FILTER_OBSTACLE;
 	shape_def.filter.maskBits     = COLLISION_FILTER_PLAYER;
 
+	
+
     entity->body_id = b2CreateBody(state->world_id, &body_def);
-    b2CreatePolygonShape(entity->body_id, &shape_def, &polygon);
+    b2ShapeId shapeId = b2CreatePolygonShape(entity->body_id, &shape_def, &polygon);
+
+
 	entity_create(state, entity, entity->body_id);
 	
 	return entity->body_id;
@@ -225,7 +253,7 @@ static b2BodyId create_new_ball(PinballGameState* state, EngineContext * context
 	
 	vec2f Ssize = itu_lib_sprite_get_world_size(context, &entity->sprite, &entity->transform);
 	vec2f offset = -mul_element_wise(Ssize, entity->sprite.pivot - vec2f{ 0.5f, 0.5f });
-	circle.center = value_cast(b2Vec2, offset);
+	circle.center = b2Vec2{offset.x, offset.y};
 
 
 	body_def.type      = b2_dynamicBody;
@@ -241,7 +269,11 @@ static b2BodyId create_new_ball(PinballGameState* state, EngineContext * context
 	shape_def.filter.maskBits     = COLLISION_FILTER_OBSTACLE | COLLISION_FILTER_SCORE_OBSTACLE | COLLISION_KILLER;
 
     entity->body_id = b2CreateBody(state->world_id, &body_def);
-	b2CreateCircleShape(entity->body_id, &shape_def, &circle);
+	b2ShapeId shapeId = b2CreateCircleShape(entity->body_id, &shape_def, &circle);
+
+	b2Shape_SetRestitution(shapeId, 0.15f);
+
+
 	entity_create(state, entity, entity->body_id);
 
 	state->ball_body_id = &entity->body_id;
@@ -256,7 +288,8 @@ static b2BodyId create_new_ball(PinballGameState* state, EngineContext * context
 
 }
 
-static b2BodyId create_score_obstacle(PinballGameState * state, EngineContext * context, b2Vec2 position, float scale, int score, optional<bool> is_sensor = false){
+static b2BodyId create_score_obstacle(PinballGameState * state, EngineContext * context, b2Vec2 position, float scale, int score, 
+	optional<bool> is_sensor = false){
 
 	b2BodyDef  body_def  = b2DefaultBodyDef();
 	body_def.type = b2_staticBody;
@@ -264,18 +297,18 @@ static b2BodyId create_score_obstacle(PinballGameState * state, EngineContext * 
 
     b2ShapeDef shape_def = b2DefaultShapeDef();
     b2Circle circle;
+	
+	Score_Entity * entity = new Score_Entity(score);
 
-	Score_Entity* entity = new Score_Entity();
 	entity->transform.scale = vec2f{scale, scale};
 	entity->transform.rotation = 0;
 	entity->transform.position = vec2f{position.x, position.y};
-	entity->score = score;
 
 	vec2f size = itu_lib_sprite_get_world_size(context, &entity->sprite, &entity->transform);
 	vec2f offset = -mul_element_wise(size, entity->sprite.pivot - vec2f{ 0.5f, 0.5f });
 
 	circle.radius = scale * 0.5f;
-	circle.center = value_cast(b2Vec2, offset);
+	circle.center = b2Vec2{offset.x, offset.y};
 	body_def.position = position;
 	entity->body_id = b2CreateBody(state->world_id, &body_def);
 
@@ -305,6 +338,48 @@ static b2BodyId create_score_obstacle(PinballGameState * state, EngineContext * 
 
 	return entity->body_id;
 
+}
+
+static b2BodyId create_bouncy_obstacle(PinballGameState * state, EngineContext * context, b2Vec2 position, float scale, int score, float bounce_strength){
+
+	b2BodyDef  body_def  = b2DefaultBodyDef();
+	body_def.type = b2_staticBody;
+
+    b2ShapeDef shape_def = b2DefaultShapeDef();
+    b2Circle circle;
+	
+	Bouncy_Entity * entity = new Bouncy_Entity(score, bounce_strength);
+
+	entity->transform.scale = vec2f{scale, scale};
+	entity->transform.rotation = 0;
+	entity->transform.position = vec2f{position.x, position.y};
+
+	vec2f size = itu_lib_sprite_get_world_size(context, &entity->sprite, &entity->transform);
+	vec2f offset = -mul_element_wise(size, entity->sprite.pivot - vec2f{ 0.5f, 0.5f });
+
+	circle.radius = scale * 0.5f;
+	circle.center = b2Vec2{offset.x, offset.y};
+	body_def.position = position;
+	entity->body_id = b2CreateBody(state->world_id, &body_def);
+
+	shape_def.density = 1;
+
+	shape_def.enableHitEvents = true;
+	shape_def.enableContactEvents = true;
+
+	shape_def.filter.categoryBits = COLLISION_FILTER_SCORE_OBSTACLE;
+
+	entity_create(state, entity, entity->body_id);
+
+	b2CreateCircleShape(entity->body_id, &shape_def, &circle);
+
+	itu_lib_sprite_init(
+		&entity->sprite,
+		state->atlas,
+		itu_lib_sprite_get_source_rect(7, 7, 16, 16)
+	);	
+
+	return entity->body_id;
 }
 
 static b2BodyId create_dynamic_box(PinballGameState* state, vec2f position, vec2f size, optional<float> rotation = 0)
@@ -451,9 +526,12 @@ static void game_reset(EngineContext* context, PinballGameState* state)
 	
 	//SphereObject
 
-	create_score_obstacle(state, context, {0,0}, 2, 10, false);
+	create_score_obstacle(state, context, {0,0}, 1.5, 5, false);
 	create_score_obstacle(state, context, {0, 3}, 1, 5, true);
 	create_score_obstacle(state, context, {0, 5}, 0.5f, 5, true);
+
+	create_bouncy_obstacle(state, context, {-3,1}, 1, 5, 5);
+	create_bouncy_obstacle(state, context, {3,1}, 1, 5, 5);
 
 	// walls
 
@@ -518,29 +596,6 @@ static void game_update(EngineContext* context, PinballGameState* state)
 	
 
 	{
-		//b2ContactEvents contact_events = b2World_GetContactEvents(state->world_id);
-
-		//b2ContactHitEvent * hitevents = contact_events.hitEvents;
-
-		if(b2World_GetContactEvents(state->world_id).hitCount > 0)
-		{
-			//SDL_Log("HIT COUNTS: %i", b2World_GetContactEvents(state->world_id).hitCount);
-			//b2ContactHitEvent * hitEvents = b2World_GetContactEvents(state->world_id).hitEvents;
-			
-			/*for(int i = 0; i < b2World_GetContactEvents(state->world_id).hitCount; ++i){
-				b2ContactHitEvent event = hitEvents[i];
-
-				b2Filter filter_a = b2Shape_GetFilter(event.shapeIdA);
-				b2Filter filter_b = b2Shape_GetFilter(event.shapeIdB);
-				if(filter_a.categoryBits & COLLISION_FILTER_SCORE_OBSTACLE){
-					state->score += 10;
-					
-					SDL_Log("SCORE: %i", state->score);
-					break;
-				}
-			}*/
-		}
-
 		// BEGIN CONTACTS
 
 		for(int i = 0; i < b2World_GetContactEvents(state->world_id).beginCount; ++i){
@@ -561,6 +616,19 @@ static void game_update(EngineContext* context, PinballGameState* state)
 			b2Filter filter_a = b2Shape_GetFilter(event.shapeIdA);
 			b2Filter filter_b = b2Shape_GetFilter(event.shapeIdB);
 			if(filter_a.categoryBits & COLLISION_FILTER_SCORE_OBSTACLE){
+				if(state->entities[b2Shape_GetBody(event.shapeIdA)]->type == BOUNCY)
+				{
+					float strength = static_cast<Bouncy_Entity *>(state->entities[b2Shape_GetBody(event.shapeIdA)])->strength;
+					b2Body_ApplyLinearImpulse(b2Shape_GetBody(event.shapeIdB), event.normal * strength, event.point, true);
+				}
+				continue;
+			}
+			else if(filter_b.categoryBits & COLLISION_FILTER_SCORE_OBSTACLE){
+				if(state->entities[b2Shape_GetBody(event.shapeIdB)]->type == BOUNCY)
+				{
+					float strength = static_cast<Bouncy_Entity *>(state->entities[b2Shape_GetBody(event.shapeIdB)])->strength;
+					b2Body_ApplyLinearImpulse(b2Shape_GetBody(event.shapeIdA), -event.normal * strength, event.point, true);
+				}
 				continue;
 			}
 		}
