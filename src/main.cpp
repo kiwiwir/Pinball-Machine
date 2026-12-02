@@ -1,33 +1,36 @@
 #include <itu_engine.hpp>
 #include <gameObjectsLib.hpp>
+#include <optional>
+#include <algorithm>
 
-
+#include <bits/stdc++.h>
+using namespace std;
 
 const float GRAVITY = -9.8f;
 
 const int COLLISION_FILTER_PLAYER         = 0b00001;
 const int COLLISION_FILTER_SCORE_OBSTACLE = 0b00010;
 const int COLLISION_FILTER_OBSTACLE		  = 0b00100;
+const int COLLISION_KILLER				  = 0b01000;
 
 const int ENTITY_COUNT = 1000;
-const float ball_radius          = 0.4f;
-/*const float launcher_width       = 1.0f;
-const float launcher_height      = 3.0f;   // height of the launcher when it is not charged
-const float launcher_compression = 1.8f;   // how much the launcher shrinks at maximum charge
-const float launcher_margin      = 1.0f;   // distance between the launcher center and the right window edge
-const float launcher_bottom_y    = -8.0f;  // fixed bottom of the launcher (world space)*/
+const float ball_radius          = 0.3f;
 
-const vec2f LAUNCHER_START_POS = {5.5, -6};
-
-
-const float power_min    = 5.0f;
-const float power_max    = 40.0f;
-const float charge_speed = 20.0f;          // power gained per second while E is held
+// launcher
+// The launcher is a thin plate on a spring. While holding SPACE it pushes the plate down with a force
+// that grows over time (power). Releasing SPACE removes the force and the spring fires the plate up.
+const float power_min    = 0.0f;
+const float power_max    = 520.0f;	// max downward force on the plate (N)
+// compression = F / k, where k = mass * (2 * PI * hertz)^2 (~227 N/m for hertz = 6)
+// mass = density * area
+// (area is from b2MakeBox(0.4, 0.1) so 0.8 * 0.2 = 0.16
+// shape_def.density = 1.0f in create_dynamic_box)
+const float charge_speed = 520.0f;	// force gained per second while SPACE is held (full charge takes ~1 s)
+const float launcher_spring_length = 3.0f;
 
 bool DEBUG_render_textures = true;
 bool DEBUG_render_outlines = false;
 bool DEBUG_physics = true;
-int DEBUG_simulation_type_current = 0;
 
 b2DebugDraw debug_draw;
 
@@ -36,6 +39,13 @@ enum LauncherPhase
 {
 	LAUNCHER_PHASE_READY,        // ball rests on the launcher
 	LAUNCHER_PHASE_BALL_IN_PLAY  // ball has been launched
+};
+
+enum EntityType
+{
+	BOUNCY = 0,
+	PLAYERTYPE = 1,
+	DEFAULT = 2,
 };
 
 bool operator<(const b2BodyId& lhs, const b2BodyId& rhs)
@@ -54,44 +64,57 @@ struct Entity
 	Transform2D transform;
 	b2BodyId    body_id;
 	vec2f       velocity;
+	EntityType	type;
+
+	Entity(optional<EntityType> type = DEFAULT){
+		this->type = type.value();
+	}
+
 };
+
+
+struct Score_Entity : Entity
+{
+	int 	score;
+
+	Score_Entity(int score) : Entity()
+	{
+		this->score = score;
+	}
+};
+
+struct Bouncy_Entity : Score_Entity
+{
+	float 	strength;
+
+	Bouncy_Entity(int score, float strength) : Score_Entity(score)
+	{
+		this->strength = strength;
+		this->type = BOUNCY;
+	}
+};
+
 
 struct PinballGameState
 {
-	LauncherPhase phase;
-	bool  charging;
-	float power;
-	bool  request_reset;
 
-	vec2f    ball_position;
-	b2BodyId* ball_body_id;
+	float 					power;
+	b2BodyId*			 	ball_body_id;
 
-	b2BodyId* launcher_body_id;
-	b2BodyId* flipper_left_id;
-	b2BodyId* flipper_right_id;
+	b2BodyId 				launcher_body_id;
+	b2BodyId 				flipper_left_id;
+	b2BodyId 				flipper_right_id;
 
-	b2WorldId world_id;
-	SDL_Texture* atlas;
+	b2WorldId 				world_id;
+	SDL_Texture* 			atlas;
 
-	map<b2BodyId, Entity*> entities;
-	list<b2ShapeId> shape_ids;
-	int entities_alive_count;
-
-	int score;
+	map<b2BodyId, Entity*> 	entities;
+	list<b2ShapeId>			shape_ids;
+	int 					entities_alive_count;
+	int 					score;
+	int 					lives;
 
 };
-
-// 0 = not charged, 1 = fully charged
-static float launcher_charge_t(PinballGameState* state)
-{
-	return (state->power - power_min) / (power_max - power_min);
-}
-
-/*static float launcher_current_height(PinballGameState* state)
-{
-	return launcher_height - launcher_charge_t(state) * launcher_compression;
-}*/
-
 
 static void entity_create(PinballGameState* state, Entity * entity, b2BodyId bodyId)
 {
@@ -133,6 +156,9 @@ static void entity_destroy(PinballGameState* state, b2BodyId bodyId)
 	--state->entities_alive_count;
 }
 
+
+
+
 static void game_init(EngineContext* context, PinballGameState* state)
 {
 	itu_lib_input_set_mapping_keyboard(context, SDLK_A, BTN_TYPE_LEFT);
@@ -149,6 +175,315 @@ static void game_init(EngineContext* context, PinballGameState* state)
 	state->world_id = { 0 };
 }
 
+static b2BodyId create_static_box(PinballGameState* state, vec2f position, vec2f size, optional<float> rotation = 0)
+{
+	b2BodyDef  body_def  = b2DefaultBodyDef();
+    b2ShapeDef shape_def = b2DefaultShapeDef();
+    b2Polygon  polygon   = b2MakeBox(size.x, size.y);
+	Entity*    entity    = new Entity();
+
+	body_def.position = b2Vec2{position.x, position.y};
+    body_def.rotation = b2MakeRot(-DEG_2_RAD * *rotation);
+
+	shape_def.enableHitEvents     = true;
+	shape_def.enableContactEvents = true;
+	shape_def.filter.categoryBits = COLLISION_FILTER_OBSTACLE;
+	shape_def.filter.maskBits     = COLLISION_FILTER_PLAYER;
+
+	
+
+    entity->body_id = b2CreateBody(state->world_id, &body_def);
+    b2ShapeId shapeId = b2CreatePolygonShape(entity->body_id, &shape_def, &polygon);
+
+
+	entity_create(state, entity, entity->body_id);
+	
+	return entity->body_id;
+}
+
+static b2BodyId create_kill_zone(PinballGameState* state, vec2f position, vec2f size, optional<float> rotation = 0)
+{
+	b2BodyDef  body_def  = b2DefaultBodyDef();
+    b2ShapeDef shape_def = b2DefaultShapeDef();
+    b2Polygon  polygon   = b2MakeBox(size.x, size.y);
+	Entity*    entity    = new Entity();
+
+	body_def.position = b2Vec2{position.x, position.y};
+    body_def.rotation = b2MakeRot(-DEG_2_RAD * *rotation);
+	shape_def.isSensor 			  = true;
+	shape_def.enableSensorEvents  = true;
+
+	shape_def.filter.categoryBits = COLLISION_KILLER;
+	shape_def.filter.maskBits     = COLLISION_FILTER_PLAYER;
+
+    entity->body_id = b2CreateBody(state->world_id, &body_def);
+    b2CreatePolygonShape(entity->body_id, &shape_def, &polygon);
+	entity_create(state, entity, entity->body_id);
+	
+	return entity->body_id;
+}
+
+static b2BodyId create_new_ball(PinballGameState* state, EngineContext * context, vec2f position, float scale, optional<float> rotation = 0)
+{
+	b2BodyDef  body_def  = b2DefaultBodyDef();
+    b2ShapeDef shape_def = b2DefaultShapeDef();
+    b2Circle circle		 = { { 0, 0 }, scale };
+
+	Entity*    entity    = new Entity(PLAYERTYPE);
+	entity->transform.scale = vec2f{1, 1} * scale;
+	entity->transform.rotation = *rotation;
+	
+	itu_lib_sprite_init(
+		&entity->sprite,
+		state->atlas,
+		itu_lib_sprite_get_source_rect(6, 7, 16, 16)
+	);
+
+	vec2f size = itu_lib_sprite_get_world_size(context, &entity->sprite, &entity->transform);
+	vec2f offset = -mul_element_wise(size, entity->sprite.pivot - vec2f{ 0.5f, 0.5f });
+	circle.center = b2Vec2{offset.x, offset.y};
+
+
+	body_def.type      = b2_dynamicBody;
+	body_def.position = b2Vec2{position.x, position.y};
+	body_def.isEnabled = true;
+    body_def.rotation = b2MakeRot(-DEG_2_RAD * *rotation);
+
+	shape_def.density = 1;
+	shape_def.enableHitEvents = true;
+	shape_def.enableContactEvents = true;
+	shape_def.enableSensorEvents = true;
+	shape_def.filter.categoryBits = COLLISION_FILTER_PLAYER;
+	shape_def.filter.maskBits     = COLLISION_FILTER_OBSTACLE | COLLISION_FILTER_SCORE_OBSTACLE | COLLISION_KILLER;
+
+    entity->body_id = b2CreateBody(state->world_id, &body_def);
+	b2ShapeId shapeId = b2CreateCircleShape(entity->body_id, &shape_def, &circle);
+
+	b2Shape_SetRestitution(shapeId, 0.15f);
+
+
+	entity_create(state, entity, entity->body_id);
+
+	state->ball_body_id = &entity->body_id;
+
+	
+	return entity->body_id;
+
+}
+
+static b2BodyId create_score_obstacle(PinballGameState * state, EngineContext * context, b2Vec2 position, float scale, int score, 
+	optional<bool> is_sensor = false){
+
+	b2BodyDef  body_def  = b2DefaultBodyDef();
+	body_def.type = b2_staticBody;
+
+
+    b2ShapeDef shape_def = b2DefaultShapeDef();
+    b2Circle circle;
+	
+	Score_Entity * entity = new Score_Entity(score);
+
+	entity->transform.scale = vec2f{scale, scale};
+	entity->transform.rotation = 0;
+	entity->transform.position = vec2f{position.x, position.y};
+
+	itu_lib_sprite_init(
+		&entity->sprite,
+		state->atlas,
+		itu_lib_sprite_get_source_rect(7, 7, 16, 16)
+	);
+
+	vec2f size = itu_lib_sprite_get_world_size(context, &entity->sprite, &entity->transform);
+	vec2f offset = -mul_element_wise(size, entity->sprite.pivot - vec2f{ 0.5f, 0.5f });
+
+	circle.radius = scale * 0.5f;
+	circle.center = b2Vec2{offset.x, offset.y};
+	body_def.position = position;
+
+	shape_def.density = 1;
+	if(is_sensor == true)
+	{
+		shape_def.isSensor = true;
+		shape_def.enableSensorEvents = true;
+	}
+
+	shape_def.filter.categoryBits = COLLISION_FILTER_SCORE_OBSTACLE;
+
+	
+	entity->body_id = b2CreateBody(state->world_id, &body_def);
+	b2CreateCircleShape(entity->body_id, &shape_def, &circle);
+	entity_create(state, entity, entity->body_id);
+
+
+	return entity->body_id;
+
+}
+
+static b2BodyId create_bouncy_obstacle(PinballGameState * state, EngineContext * context, b2Vec2 position, float scale, int score, float bounce_strength){
+
+	b2BodyDef  body_def  = b2DefaultBodyDef();
+	body_def.type = b2_staticBody;
+
+    b2ShapeDef shape_def = b2DefaultShapeDef();
+    b2Circle circle;
+	
+	Bouncy_Entity * entity = new Bouncy_Entity(score, bounce_strength);
+
+	entity->transform.scale = vec2f{scale, scale};
+	entity->transform.rotation = 0;
+	entity->transform.position = vec2f{position.x, position.y};
+
+	itu_lib_sprite_init(
+		&entity->sprite,
+		state->atlas,
+		itu_lib_sprite_get_source_rect(7, 7, 16, 16)
+	);
+
+	vec2f size = itu_lib_sprite_get_world_size(context, &entity->sprite, &entity->transform);
+	vec2f offset = -mul_element_wise(size, entity->sprite.pivot - vec2f{ 0.5f, 0.5f });
+
+	circle.radius = scale * 0.5f;
+	circle.center = b2Vec2{offset.x, offset.y};
+	body_def.position = position;
+
+	shape_def.density = 1;
+
+	shape_def.filter.categoryBits = COLLISION_FILTER_SCORE_OBSTACLE;
+
+	entity->body_id = b2CreateBody(state->world_id, &body_def);
+	b2CreateCircleShape(entity->body_id, &shape_def, &circle);
+	entity_create(state, entity, entity->body_id);
+
+	return entity->body_id;
+}
+
+static b2BodyId create_dynamic_box(PinballGameState* state, vec2f position, vec2f size, optional<float> rotation = 0)
+{
+	b2BodyDef  body_def  = b2DefaultBodyDef();
+    b2ShapeDef shape_def = b2DefaultShapeDef();
+    b2Polygon  polygon   = b2MakeBox(size.x, size.y);
+	Entity*    entity    = new Entity();
+
+	body_def.type     = b2_dynamicBody;
+	body_def.position = b2Vec2{position.x, position.y};
+    body_def.rotation = b2MakeRot(-DEG_2_RAD * *rotation);
+
+	shape_def.density 			  = 1.0f;
+    shape_def.material.friction   = 0.0f;
+	shape_def.enableHitEvents     = true;
+	shape_def.enableContactEvents = true;
+	shape_def.filter.categoryBits = COLLISION_FILTER_OBSTACLE;
+
+    entity->body_id = b2CreateBody(state->world_id, &body_def);
+    b2CreatePolygonShape(entity->body_id, &shape_def, &polygon);
+	entity_create(state, entity, entity->body_id);
+	
+	return entity->body_id;
+}
+
+static b2JointId create_joint_revolving(PinballGameState* state, b2BodyId a_body_id, vec2f a_point, optional<b2BodyId> b_body_id, vec2f b_point, optional<vec2f> limits = nullopt)
+{
+	b2RevoluteJointDef joint_def = b2DefaultRevoluteJointDef();
+
+	if (!b_body_id)
+	{
+		b2BodyDef b_body_def = b2DefaultBodyDef();
+		b_body_def.position = {b_point.x, b_point.y};
+		b_body_def.rotation = b2Body_GetRotation(a_body_id);
+		b_body_id = b2CreateBody(state->world_id, &b_body_def);
+		b_point = VEC2F_ZERO;
+	}
+
+	if (limits)
+	{
+		joint_def.enableLimit = true;
+		joint_def.lowerAngle = (-DEG_2_RAD * limits->x);
+		joint_def.upperAngle = (-DEG_2_RAD * limits->y);
+	}
+
+    joint_def.bodyIdA = a_body_id;
+    joint_def.bodyIdB = *b_body_id;
+    joint_def.localAnchorA = {a_point.x, a_point.y};
+    joint_def.localAnchorB = {b_point.x, b_point.y};
+
+    return b2CreateRevoluteJoint(state->world_id, &joint_def);
+}
+
+static b2JointId create_joint_springing(PinballGameState* state, b2BodyId a_body_id, vec2f a_point, optional<b2BodyId> b_body_id, vec2f b_point)
+{
+	b2DistanceJointDef joint_def = b2DefaultDistanceJointDef();
+
+	if (!b_body_id)
+	{
+		b2BodyDef b_body_def = b2DefaultBodyDef();
+		b_body_def.position = {b_point.x, b_point.y};
+		b_body_def.rotation = b2Body_GetRotation(a_body_id);
+		b_body_id = b2CreateBody(state->world_id, &b_body_def);
+		b_point = VEC2F_ZERO;
+	}
+
+	joint_def.enableSpring = true;
+	joint_def.collideConnected = true;
+	joint_def.hertz = 6.0f; // higher hertz = stiffer spring (compresses less but also launches slower for the same force)
+	joint_def.dampingRatio = 0.1f;
+
+	// length + limits
+	joint_def.length = launcher_spring_length;
+	joint_def.enableLimit = true;
+	joint_def.minLength = 0.6f; // the plate can never be squashed below minLength
+	joint_def.maxLength = launcher_spring_length + 0.5f;
+
+    joint_def.bodyIdA = a_body_id;
+    joint_def.bodyIdB = *b_body_id;
+    joint_def.localAnchorA = {a_point.x, a_point.y};
+    joint_def.localAnchorB = {b_point.x, b_point.y};
+
+    return b2CreateDistanceJoint(state->world_id, &joint_def);
+}
+
+static b2JointId create_joint_axislock(PinballGameState* state, b2BodyId a_body_id, char axis)
+{
+	b2PrismaticJointDef joint_def = b2DefaultPrismaticJointDef();
+
+	b2BodyDef b_body_def = b2DefaultBodyDef();
+	b_body_def.position = b2Body_GetPosition(a_body_id);
+	auto b_body_id = b2CreateBody(state->world_id, &b_body_def);
+
+	switch (axis)
+	{
+		case 'x':
+			joint_def.localAxisA = { 1.0f, 0.0f };
+			break;
+		case 'y':
+			joint_def.localAxisA = { 0.0f, 1.0f };
+			break;
+	}
+
+    joint_def.bodyIdA = a_body_id;
+    joint_def.bodyIdB = b_body_id;
+
+    return b2CreatePrismaticJoint(state->world_id, &joint_def);
+}
+
+static void add_score(PinballGameState* state, int added_score)
+{
+	state->score += added_score;
+	SDL_Log("SCORE %i", state->score);
+}
+
+static void lose_life(PinballGameState* state, EngineContext * context, b2BodyId ballId)
+{
+	entity_destroy(state, ballId);
+	state->lives--;
+
+	if(state->lives <= 0){
+		SDL_Log("YOU LOSE");
+		return;
+	}
+	create_new_ball(state, context, {5.5f, 0.0f}, ball_radius);
+}
+
+
 static void game_reset(EngineContext* context, PinballGameState* state)
 {
 	if(b2World_IsValid(state->world_id))
@@ -157,323 +492,165 @@ static void game_reset(EngineContext* context, PinballGameState* state)
 	b2WorldDef def_world = b2DefaultWorldDef();
 	def_world.gravity.y = GRAVITY;
 	state->world_id = b2CreateWorld(&def_world);
-	b2World_SetHitEventThreshold(state->world_id, 0);
+	b2World_SetHitEventThreshold(state->world_id, -5);
 
-	state->phase = LAUNCHER_PHASE_READY;
-	state->charging = false;
 	state->power = power_min;
-	state->request_reset = false;
 	state->score = 0;
-
-	// launcher:
-	b2BodyDef launcher_body_def = b2DefaultBodyDef();
-	launcher_body_def.type      = b2_dynamicBody;
-	launcher_body_def.position  = {5.5, -6};
-	launcher_body_def.fixedRotation = true;
-	
-	b2ShapeDef launcher_shape_def = b2DefaultShapeDef();
-	launcher_shape_def.density = 1;
-	launcher_shape_def.filter.categoryBits = COLLISION_FILTER_OBSTACLE;
-
-	Entity* launcher_entity = new Entity();
-	launcher_entity->transform.scale = vec2f{1, 1};
-	launcher_entity->transform.rotation = 0;
-
-	b2Polygon launcher_polygon = b2MakeBox(0.5f, 2.0f);
-	
-	launcher_entity->body_id = b2CreateBody(state->world_id, &launcher_body_def);
-	state->launcher_body_id = &launcher_entity->body_id;
-
-	b2CreatePolygonShape(launcher_entity->body_id, &launcher_shape_def, &launcher_polygon);
+	state->lives = 3;
 
 	// ball: dynamic body, disabled while it rests on the launcher
-	b2BodyDef body_def = b2DefaultBodyDef();
-	body_def.type      = b2_dynamicBody;
-	body_def.position = b2Vec2{5.5f, 0.0f};
-	body_def.isEnabled = true;
 
-	b2ShapeDef shape_def = b2DefaultShapeDef();
-	shape_def.density = 1;
-
-	Entity* ball_entity = new Entity();
-	ball_entity->transform.scale = vec2f{1, 1};
-	ball_entity->transform.rotation = 0;
-	vec2f size = itu_lib_sprite_get_world_size(context, &ball_entity->sprite, &ball_entity->transform);
-	vec2f offset = -mul_element_wise(size, ball_entity->sprite.pivot - vec2f{ 0.5f, 0.5f });
-
-
-	b2Circle circle = { { 0, 0 }, ball_radius };
-
+	create_new_ball(state, context, {5.5f, -4.0f}, ball_radius);
 	
-	circle.center = value_cast(b2Vec2, offset);
-	ball_entity->body_id = b2CreateBody(state->world_id, &body_def);
-	state->ball_body_id = &ball_entity->body_id;
-
-	//b2CreateCircleShape(state->ball_body_id, &shape_def, &circle);
-	
-	shape_def.density = 1;
-	shape_def.enableHitEvents = true;
-	shape_def.enableContactEvents = true;
-	shape_def.filter.categoryBits = COLLISION_FILTER_PLAYER;
-	shape_def.filter.maskBits     = COLLISION_FILTER_OBSTACLE | COLLISION_FILTER_SCORE_OBSTACLE;
-
-	entity_create(state, ball_entity, ball_entity->body_id);
-
-	b2CreateCircleShape(ball_entity->body_id, &shape_def, &circle);
-
-	itu_lib_sprite_init(
-		&ball_entity->sprite,
-		state->atlas,
-		itu_lib_sprite_get_source_rect(7, 7, 16, 16)
-	);	
-
 	//SphereObject
 
-	{
-		b2BodyDef sphere_body_def = b2DefaultBodyDef();
-		sphere_body_def.type = b2_staticBody;
-		
-		b2ShapeDef sphere_shape_def = b2DefaultShapeDef();
-		//sphere_shape_def.isSensor = true;
-		//sphere_shape_def.enableSensorEvents = true;
+	create_score_obstacle(state, context, {0,0}, 1.5, 5, false);
+	create_score_obstacle(state, context, {0, 3}, 1, 5, true);
+	create_score_obstacle(state, context, {0, 5}, 0.5f, 5, true);
 
-		sphere_shape_def.density = 1;
-		sphere_shape_def.enableHitEvents = true;
-		sphere_shape_def.enableContactEvents = true;
-		sphere_shape_def.filter.categoryBits = COLLISION_FILTER_SCORE_OBSTACLE;
 
-		Entity* sphere_entity = new Entity();
+	create_bouncy_obstacle(state, context, {-3,1}, 1, 5, 5);
+	create_bouncy_obstacle(state, context, {3,1}, 1, 5, 5);
 
-		sphere_entity->transform.scale = vec2f{2, 2};
-		sphere_entity->transform.rotation = 0;
-
-		vec2f size = itu_lib_sprite_get_world_size(context, &sphere_entity->sprite, &sphere_entity->transform);
-		vec2f offset = -mul_element_wise(size, sphere_entity->sprite.pivot - vec2f{ 0.5f, 0.5f });
-
-		b2Circle sphere_circle;
-		sphere_circle.radius = 1.0f;
-		sphere_circle.center = value_cast(b2Vec2, offset);
-		sphere_body_def.position = b2Vec2{0,0};
-		sphere_entity->body_id = b2CreateBody(state->world_id, &sphere_body_def);
-		
-		entity_create(state, sphere_entity, sphere_entity->body_id);
-
-		b2CreateCircleShape(sphere_entity->body_id, &sphere_shape_def, &sphere_circle);
-
-		itu_lib_sprite_init(
-			&sphere_entity->sprite,
-			state->atlas,
-			itu_lib_sprite_get_source_rect(7, 7, 16, 16)
-		);		
-	}
 
 	// walls
 
-    b2BodyDef  wall_body_def  = b2DefaultBodyDef();
-    b2ShapeDef wall_shape_def = b2DefaultShapeDef();
-    b2Polygon  wall_horizontal = b2MakeBox(5.5f, 0.1f);
-	b2Polygon  wall_between_launcher   = b2MakeBox(0.1f, 7.0f);
-    b2Polygon  wall_vertical   = b2MakeBox(0.1f, 8.0f);
-    b2Polygon  wall_inside     = b2MakeBox(1.3f, 0.1f);
-	b2Polygon  wall_corner     = b2MakeBox(0.8f, 0.1f);
+	create_static_box(state, {0.5f, 8.0f}, {5.5f, 0.1f});
+	create_static_box(state, {0.5f, -8.0f}, {5.5f, 0.1f});
+	create_static_box(state, {-5.0f, 0.0f}, {0.1f, 8.0f});
+	create_static_box(state, {5.0f, -1.0f}, {0.1f, 7.0f});
+	create_static_box(state, {6.0f, 0.0f}, {0.1f, 8.0f});
+	create_static_box(state, {5.5f, 7.5f}, {0.8f, 0.1f}, 45);
+	create_static_box(state, {-4.0f, -3.0f}, {1.3f, 0.1f}, 40);
+	create_static_box(state, {4.0f, -3.0f}, {1.3f, 0.1f}, -40);
 
-	
-	wall_shape_def.enableHitEvents = true;
-	wall_shape_def.enableContactEvents = true;
-	wall_shape_def.filter.categoryBits = COLLISION_FILTER_OBSTACLE;
-	wall_shape_def.filter.maskBits     = COLLISION_FILTER_PLAYER;
+	// Dead zone
 
-    wall_body_def.position = b2Vec2{0.5f, 8.0f};
-    b2BodyId wall_top_id = b2CreateBody(state->world_id, &wall_body_def);
-    b2CreatePolygonShape(wall_top_id, &wall_shape_def, &wall_horizontal);
+	create_kill_zone(state, {0.0f, -7.0f}, {5.0f, 1.0f});
 
-    wall_body_def.position = b2Vec2{0.5f, -8.0f};
-    b2BodyId wall_bottom_id = b2CreateBody(state->world_id, &wall_body_def);
-    b2CreatePolygonShape(wall_bottom_id, &wall_shape_def, &wall_horizontal);
-
-    wall_body_def.position = b2Vec2{-5.0f, 0.0f};
-    b2BodyId wall_left_id = b2CreateBody(state->world_id, &wall_body_def);
-    b2CreatePolygonShape(wall_left_id, &wall_shape_def, &wall_vertical);
-
-	wall_body_def.position = b2Vec2{5.0f, -1.0f};
-    b2BodyId wall_between_launcher_id = b2CreateBody(state->world_id, &wall_body_def);
-    b2CreatePolygonShape(wall_between_launcher_id, &wall_shape_def, &wall_between_launcher);
-
-    wall_body_def.position = b2Vec2{6.0f, 0.0f};
-    b2BodyId wall_right_id = b2CreateBody(state->world_id, &wall_body_def);
-    b2CreatePolygonShape(wall_right_id, &wall_shape_def, &wall_vertical);
-	
-	wall_body_def.position = b2Vec2{5.5f, 7.5f};
-	wall_body_def.rotation = b2MakeRot(-DEG_2_RAD * 45.0f);
-    b2BodyId wall_corner_id = b2CreateBody(state->world_id, &wall_body_def);
-    b2CreatePolygonShape(wall_corner_id, &wall_shape_def, &wall_corner);
-
-    wall_body_def.position = b2Vec2{-4.0f, -3.0f};
-    wall_body_def.rotation = b2MakeRot(-0.7f);
-    b2BodyId wall_inside_left_id = b2CreateBody(state->world_id, &wall_body_def);
-    b2CreatePolygonShape(wall_inside_left_id, &wall_shape_def, &wall_inside);
-
-    wall_body_def.position = b2Vec2{4.0f, -3.0f};
-    wall_body_def.rotation = b2MakeRot(0.7f);
-    b2BodyId wall_inside_right_id = b2CreateBody(state->world_id, &wall_body_def);
-    b2CreatePolygonShape(wall_inside_right_id, &wall_shape_def, &wall_inside);
-	
     // flippers
-    
-    b2BodyDef  flipper_body_def  = b2DefaultBodyDef();
-    b2ShapeDef flipper_shape_def = b2DefaultShapeDef();
-    b2Polygon  flipper = b2MakeBox(1.0f, 0.1f);
-	Entity*    flipper_left_entity  = new Entity();
-	Entity*    flipper_right_entity = new Entity();
 
-	flipper_shape_def.enableHitEvents = true;
-	flipper_shape_def.enableContactEvents = true;
-	flipper_shape_def.filter.categoryBits = COLLISION_FILTER_OBSTACLE;
-	flipper_shape_def.filter.maskBits     = COLLISION_FILTER_PLAYER;
-
-    flipper_body_def.type = b2_dynamicBody;
-    flipper_shape_def.density = 1.0f;
-    flipper_shape_def.material.friction = 0.0f;
-
-    flipper_body_def.position = b2Vec2{-2.2f, -4.5f};
-    flipper_body_def.rotation = b2MakeRot(-0.7f);
-    flipper_left_entity->body_id = b2CreateBody(state->world_id, &flipper_body_def);
-    b2CreatePolygonShape(flipper_left_entity->body_id, &flipper_shape_def, &flipper);
-	entity_create(state, flipper_left_entity, flipper_left_entity->body_id);
-	state->flipper_left_id = &flipper_left_entity->body_id;
+	state->flipper_left_id = create_dynamic_box(state, {-2.2f, -4.5f}, {1.1f, 0.1f}, 40);
+	state->flipper_right_id = create_dynamic_box(state, {2.2f, -4.5f}, {1.1f, 0.1f}, 140);
 	
-    flipper_body_def.position = b2Vec2{2.2f, -4.5f};
-    flipper_body_def.rotation = b2MakeRot(0.7f);
-    flipper_right_entity->body_id = b2CreateBody(state->world_id, &flipper_body_def);
-    b2CreatePolygonShape(flipper_right_entity->body_id, &flipper_shape_def, &flipper);
-	entity_create(state, flipper_right_entity, flipper_right_entity->body_id);
-	state->flipper_right_id = &flipper_right_entity->body_id;
+    create_joint_revolving(state, state->flipper_left_id, {-1.1, 0}, nullopt, {-3, -3.8}, vec2f{80, 0});
+	create_joint_revolving(state, state->flipper_right_id, {-1.1, 0}, nullopt, {3, -3.8}, vec2f{0, -80});
 
-    // joints
-	
-    b2RevoluteJointDef joint_def = b2DefaultRevoluteJointDef();
-    joint_def.enableLimit = true;
+	// launcher: only the top moves
+														// plate rests at y = -5.0
+	state->launcher_body_id = create_dynamic_box(state, {5.5f, -5.0f}, {0.4f, 0.1f}, 0);
+																					// y = -8
+	create_joint_springing(state, state->launcher_body_id, {0.0f, 0.0f}, nullopt, {5.5f, -5.0f - launcher_spring_length});
+	create_joint_axislock(state, state->launcher_body_id, 'y');
 
-    joint_def.bodyIdA = wall_inside_left_id;
-    joint_def.bodyIdB = flipper_left_entity->body_id;
-    joint_def.localAnchorA = {1.5f, 0.0f};
-    joint_def.localAnchorB = {-1.0f, 0.0f};
-    joint_def.lowerAngle = 0.0f;
-    joint_def.upperAngle = 1.5f;
-    b2JointId jointLeftId = b2CreateRevoluteJoint(state->world_id, &joint_def);
-
-    joint_def.bodyIdA = wall_inside_right_id;
-    joint_def.bodyIdB = flipper_right_entity->body_id;
-    joint_def.localAnchorA = {-1.5f, 0.0f};
-    joint_def.localAnchorB = {1.0f, 0.0f};
-    joint_def.lowerAngle = -1.5f;
-    joint_def.upperAngle = 0.0f;
-    b2JointId jointRightId = b2CreateRevoluteJoint(state->world_id, &joint_def);
+	// debug draw
 
 	debug_draw.context = context;
 	debug_draw.drawShapes = true;
 	debug_draw.DrawSolidPolygonFcn = fn_box2d_wrapper_draw_polygon;
 	debug_draw.DrawSolidCircleFcn  = fn_box2d_wrapper_draw_circle;
-
-	// launcher joint
-
-	b2DistanceJointDef launcher_joint_def = b2DefaultDistanceJointDef();
-
-	launcher_joint_def.bodyIdA = wall_bottom_id;
-    launcher_joint_def.bodyIdB = launcher_entity->body_id;
-	launcher_joint_def.localAnchorA = {5.0f, 0.0f};
-    launcher_joint_def.localAnchorB = {0.0f, -3.0f};
-	launcher_joint_def.collideConnected = true;
-	launcher_joint_def.enableSpring = true;
-	launcher_joint_def.hertz = 2.0f;
-	launcher_joint_def.dampingRatio = 0.5f;
-
-	b2JointId launcher_joint_id = b2CreateDistanceJoint(state->world_id, &launcher_joint_def);
 }
 
 
 
 static void game_update(EngineContext* context, PinballGameState* state)
 {
-	if(context->btn_isjustpressed[BTN_TYPE_DEBUG_RESET] || state->request_reset)
+	if(context->btn_isjustpressed[BTN_TYPE_DEBUG_RESET])
 		game_reset(context, state);
 
-	if(state->phase != LAUNCHER_PHASE_READY)
-		return;
-
 	if(context->btn_isdown[BTN_TYPE_LEFT])
-		b2Body_ApplyAngularImpulse(*state->flipper_left_id, 5.0f, true);
+		b2Body_ApplyAngularImpulse(state->flipper_left_id, 5.0f, true);
 
 	if(context->btn_isdown[BTN_TYPE_RIGHT])
-		b2Body_ApplyAngularImpulse(*state->flipper_right_id, -5.0f, true);
+		b2Body_ApplyAngularImpulse(state->flipper_right_id, -5.0f, true);
 
 	if(context->btn_isdown[BTN_TYPE_ACTION_0])
-		//b2Body_ApplyLinearImpulseToCenter(*state->ball_body_id, b2Vec2{0.0f, 2.0f}, true);
-		b2Body_ApplyLinearImpulseToCenter(*state->launcher_body_id, b2Vec2{0.0f, -60.0f}, true);
-
-	
-	//bool key_down = context->btn_isdown[BTN_TYPE_ACTION_0];
-	/*if(key_down)
 	{
-		// charging
-		state->charging = true;
-		state->power += charge_speed * context->delta;
-		state->power = SDL_clamp(state->power, power_min, power_max);
-
-		float charge = launcher_charge_t(state);
-		
+		state->power = min(state->power + charge_speed * context->delta, power_max);
+		b2Body_ApplyForceToCenter(state->launcher_body_id, b2Vec2{0.0f, -state->power}, true);
 	}
-	else if(state->charging)
-	{
-		// key released -> launch
-		b2Body_Enable(state->ball_body_id);
-		b2Body_SetTransform(state->ball_body_id, value_cast(b2Vec2, state->ball_position), b2MakeRot(0));
-		b2Body_SetLinearVelocity(state->ball_body_id, b2Vec2{ 0, state->power });
-		b2Body_SetAngularVelocity(state->ball_body_id, 0);
-
-		state->phase    = LAUNCHER_PHASE_BALL_IN_PLAY;
-		state->charging = false;
-		state->power    = power_min; // the spring goes back to its resting state
-	}*/
+	else
+		state->power = 0;
 	
+
 	{
-		b2ContactEvents contact_events = b2World_GetContactEvents(state->world_id);
+		// BEGIN CONTACTS
 
-		b2ContactHitEvent * hitevents = contact_events.hitEvents;
-
-		if(b2World_GetContactEvents(state->world_id).hitCount > 0)
-		{
-			//SDL_Log("HIT COUNTS: %i", b2World_GetContactEvents(state->world_id).hitCount);
-			b2ContactHitEvent * hitEvents = b2World_GetContactEvents(state->world_id).hitEvents;
-			
-			for(int i = 0; i < b2World_GetContactEvents(state->world_id).hitCount; ++i){
-				b2ContactHitEvent event = hitEvents[i];
-
-				b2Filter filter_a = b2Shape_GetFilter(event.shapeIdA);
-				b2Filter filter_b = b2Shape_GetFilter(event.shapeIdB);
-				if(filter_a.categoryBits & COLLISION_FILTER_SCORE_OBSTACLE){
-					state->score += 10;
-					
-					SDL_Log("SCORE: %i", state->score);
-					break;
-				}
+		for(int i = 0; i < b2World_GetContactEvents(state->world_id).beginCount; ++i){
+			b2ContactBeginTouchEvent event = b2World_GetContactEvents(state->world_id).beginEvents[i];
+			b2Filter filter_a = b2Shape_GetFilter(event.shapeIdA);
+			b2Filter filter_b = b2Shape_GetFilter(event.shapeIdB);
+			if(filter_a.categoryBits & COLLISION_FILTER_SCORE_OBSTACLE){
+				Score_Entity * entity = static_cast<Score_Entity *>(state->entities[b2Shape_GetBody(event.shapeIdA)]);
+				add_score(state, entity->score);
+				continue;
 			}
 		}
-		if(contact_events.beginCount > 0){
-			//SDL_Log("SOMETHING TOUCHED %i", contact_events.beginCount);
+
+		// BEGIN HITS
+
+		for(int i = 0; i < b2World_GetContactEvents(state->world_id).hitCount; ++i){
+			b2ContactHitEvent event = b2World_GetContactEvents(state->world_id).hitEvents[i];
+			
+			b2Filter filter;
+			b2ShapeId shapedId;
+			b2ShapeId other;
+			float mod = 1.0f;
+			if(state->entities[b2Shape_GetBody(event.shapeIdA)]->type == PLAYERTYPE){
+				filter = b2Shape_GetFilter(event.shapeIdB);
+				shapedId = event.shapeIdB;
+				other = event.shapeIdA;
+				mod = -1.0f;
+			}
+			else{
+				filter = b2Shape_GetFilter(event.shapeIdA);
+				shapedId = event.shapeIdA;
+				other = event.shapeIdA;
+			}
+			
+			if(filter.categoryBits & COLLISION_FILTER_SCORE_OBSTACLE){
+				if(state->entities[b2Shape_GetBody(shapedId)]->type == BOUNCY)
+				{
+					Bouncy_Entity * bouncer = static_cast<Bouncy_Entity *>(state->entities[b2Shape_GetBody(shapedId)]);
+					float strength = bouncer->strength;
+					add_score(state, bouncer->score);
+					b2Body_ApplyLinearImpulse(b2Shape_GetBody(other), mod * event.normal * strength, event.point, true);
+				}
+				continue;
+			}
 		}
-		
+
+		// BEGIN SENSORS
+
+		for(int i = 0; i < b2World_GetSensorEvents(state->world_id).beginCount; ++i){
+			b2SensorBeginTouchEvent event = b2World_GetSensorEvents(state->world_id).beginEvents[i];
+			b2Filter filter_a = b2Shape_GetFilter(event.sensorShapeId);
+			
+			if(filter_a.categoryBits & COLLISION_KILLER){		
+				lose_life(state, context, b2Shape_GetBody(event.visitorShapeId));
+				continue;
+			}
+			else if(filter_a.categoryBits & COLLISION_FILTER_SCORE_OBSTACLE)
+			{
+				Score_Entity * entity = static_cast<Score_Entity *>(state->entities[b2Shape_GetBody(event.sensorShapeId)]);
+				add_score(state, entity->score);
+				continue;
+			}
+		}
+
+		// END CONTACTS
+
+		for(int i = 0; i < b2World_GetContactEvents(state->world_id).endCount; ++i){
+				b2ContactEndTouchEvent event = b2World_GetContactEvents(state->world_id).endEvents[i];
+
+				b2Filter filter_a = b2Shape_GetFilter(event.shapeIdA);
+				if(filter_a.categoryBits & COLLISION_FILTER_SCORE_OBSTACLE){					
+					continue;
+				}
+		}
 	}
 
-	// NOTE: we are compouding precision errors here (config specifies frequency in steps per second, we convert to period in nanos,
-	//       and here we convert back to seconds), but specifying what you want once and expressing everything else in function of
-	//       it avoids mismatching. A more advanced implementation would have independent loop frequencies for game and physics and
-	//       synch them under the hood (you can try it in exercise 04.2, will be discussed in class during exercise review)
-	b2World_Step(state->world_id, NS_TO_SECONDS(context->target_framerate_fixed_ns), 4);
-
 	
-
-
 }
 
 static void game_render(EngineContext* context, PinballGameState* state)
@@ -499,6 +676,20 @@ static void game_render(EngineContext* context, PinballGameState* state)
             itu_lib_sprite_render_debug(context, &entity->sprite, &entity->transform);
     }
 
+	// launcher body (fixed bottom, top follows the plate)
+	{
+		float top_y = b2Body_GetPosition(state->launcher_body_id).y + 0.1f;
+
+		SDL_FRect world_rect;
+		world_rect.x = 5.5f - 0.4f;
+		world_rect.y = -7.9f;
+		world_rect.w = 0.8f;
+		world_rect.h = top_y - world_rect.y;
+
+		SDL_FRect r = itu_lib_context_rect_global_to_screen(context, world_rect);
+		itu_lib_render_screen_rect_fill(context->renderer, vec2f { r.x, r.y }, vec2f { r.w, r.h }, color { 1.0f, 0.753f, 0.796f, 1.0f }); // rgb(255, 192, 203)
+	}
+
 	{
 		TTF_Font* Sans = TTF_OpenFont("Sans.ttf", 24);
 
@@ -511,7 +702,7 @@ static void game_render(EngineContext* context, PinballGameState* state)
 
 
 		SDL_Surface* surfaceMessage =
-			TTF_RenderText_Solid(Sans, cstr, 24, White); 
+			TTF_RenderText_Solid(Sans, cstr, 48, White); 
 
 		SDL_Texture* Message = SDL_CreateTextureFromSurface(context->renderer, surfaceMessage);
 
@@ -584,6 +775,18 @@ int main(void)
 				++context.physics_steps_per_frame_count;
 				context.accumulator_physics -= context.target_framerate_fixed_ns;
 			}
+		}
+
+		// entities
+		for(auto pair : state.entities)
+		{
+			Entity * entity = pair.second;
+			b2Vec2 physics_vel = b2Body_GetLinearVelocity(entity->body_id);
+			b2Vec2 physics_pos = b2Body_GetPosition(entity->body_id);
+			b2Rot  physics_rot = b2Body_GetRotation(entity->body_id);
+			entity->velocity = value_cast(vec2f, physics_vel);
+			entity->transform.position = value_cast(vec2f, physics_pos);
+			entity->transform.rotation = b2Rot_GetAngle(physics_rot);
 		}
 
 		game_render(&context, &state);
