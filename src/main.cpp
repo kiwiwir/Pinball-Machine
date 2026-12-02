@@ -108,6 +108,8 @@ struct PinballGameState
 	b2WorldId 				world_id;
 	SDL_Texture* 			atlas;
 
+	SDL_Texture*			score_message;
+
 	map<b2BodyId, Entity*> 	entities;
 	list<b2ShapeId>			shape_ids;
 	int 					entities_alive_count;
@@ -169,6 +171,8 @@ static void game_init(EngineContext* context, PinballGameState* state)
 	itu_lib_input_set_mapping_keyboard(context, SDLK_TAB, BTN_TYPE_DEBUG_RESET);
 	
 	state->entities = {};
+
+	TTF_Init();
 
 	state->atlas = itu_resources_texture_create(context, "data/kenney/tiny_dungeon_packed.png", SDL_SCALEMODE_NEAREST);
 
@@ -498,6 +502,30 @@ static void game_reset(EngineContext* context, PinballGameState* state)
 	state->score = 0;
 	state->lives = 3;
 
+	string somthing = SDL_GetBasePath();
+	somthing += "data\\fonts\\RobotoMono-Bold.ttf";
+	const char * gosha = somthing.c_str();
+	TTF_Font* Sans = TTF_OpenFont(gosha, 48);
+	if(Sans == nullptr){
+	}
+	else{
+		
+	}
+
+	SDL_Color White = {255, 255, 255, 0};
+
+
+	string scoreString = "AAHH";
+
+	const char *cstr = scoreString.c_str();
+
+	SDL_Surface* surfaceMessage =
+		TTF_RenderText_Solid(Sans, cstr, scoreString.length(), White); 
+
+	SDL_Texture* Message = SDL_CreateTextureFromSurface(context->renderer, surfaceMessage);
+	
+	state->score_message = Message;
+
 	// ball: dynamic body, disabled while it rests on the launcher
 
 	create_new_ball(state, context, {5.5f, -4.0f}, ball_radius);
@@ -655,6 +683,7 @@ static void game_update(EngineContext* context, PinballGameState* state)
 
 static void game_render(EngineContext* context, PinballGameState* state)
 {
+	SDL_RenderClear(context->renderer);
     itu_lib_render_draw_world_grid(context);
 
     if(context->btn_isjustpressed[BTN_TYPE_DEBUG_F1]) DEBUG_render_textures = !DEBUG_render_textures;
@@ -690,46 +719,38 @@ static void game_render(EngineContext* context, PinballGameState* state)
 		itu_lib_render_screen_rect_fill(context->renderer, vec2f { r.x, r.y }, vec2f { r.w, r.h }, color { 1.0f, 0.753f, 0.796f, 1.0f }); // rgb(255, 192, 203)
 	}
 
-	{
-		TTF_Font* Sans = TTF_OpenFont("Sans.ttf", 24);
-
-		SDL_Color White = {255, 255, 255};
-
-		string scoreString = "SCORE " + state->score;
-		int value = scoreString.length();
-
-		const char *cstr = scoreString.c_str();
-
-
-		SDL_Surface* surfaceMessage =
-			TTF_RenderText_Solid(Sans, cstr, 48, White); 
-
-		SDL_Texture* Message = SDL_CreateTextureFromSurface(context->renderer, surfaceMessage);
-
-		SDL_FRect Message_rect; 
-		Message_rect.x = 0;  
-		Message_rect.y = 0; 
-		Message_rect.w = 100; 
-		Message_rect.h = 100;
-
-		SDL_RenderTexture(context->renderer, Message, NULL, &Message_rect);
-
-		SDL_DestroySurface(surfaceMessage);
-		SDL_DestroyTexture(Message);
-	}
-
-	
-
     if(DEBUG_physics)
         b2World_Draw(state->world_id, &debug_draw);
 
     // debug window
-    itu_lib_render_draw_world_point(context, VEC2F_ZERO, 10, color { 1, 0, 1, 1 });
+    //itu_lib_render_draw_world_point(context, VEC2F_ZERO, 10, color { 1, 0, 1, 1 });
 
+	{
+		
+		Transform2D transform = state->entities[*state->ball_body_id]->transform;
+		vec2f screen = itu_lib_context_point_global_to_screen(context, transform.position);
+		SDL_FRect Message_rect; 
+		Message_rect.x = screen.x;
+		Message_rect.y = screen.y;
+		Message_rect.w = state->score_message->w;
+		Message_rect.h = state->score_message->h;
+
+		//SDL_SetRenderDrawColor(context->renderer, White.r, White.g, White.b, White.a);
+		//SDL_RenderFillRect(context->renderer, &Message_rect);
+		if(!SDL_RenderTexture(context->renderer, state->score_message, NULL, &Message_rect)){
+			SDL_GetError();
+		}
+		else{
+			SDL_Log("TEXTURE RENDERED");
+		}
+		SDL_RenderTexture(context->renderer, state->score_message, NULL, &Message_rect);
+		SDL_RenderTexture(context->renderer, state->score_message, NULL, &Message_rect);
+		SDL_RenderTexture(context->renderer, state->score_message, NULL, &Message_rect);
+		//SDL_RenderTexture(context->renderer, state->entities[*state->ball_body_id]->sprite.texture, NULL, &Message_rect);
+
+	}
     SDL_SetRenderDrawColor(context->renderer, 0xFF, 0x00, 0xFF, 0xff);
     SDL_RenderRect(context->renderer, NULL);
-
-
 }
 
 
@@ -789,9 +810,18 @@ int main(void)
 			entity->transform.rotation = b2Rot_GetAngle(physics_rot);
 		}
 
+		Transform2D transform = state.entities[*state.ball_body_id]->transform;
+		vec2f screen = itu_lib_context_point_global_to_screen(&context, transform.position);
+		vec2f window = itu_lib_context_point_screen_to_window(&context, screen);
+		//SDL_Log("DEFAULT: %f, %f", transform.position.x, transform.position.y);
+		//SDL_Log("GLOBAL TO SCREEN: %f, %f", screen.x, screen.y);
+		//SDL_Log("SCREEN TO WINDOW: %f, %f", window.x, window.y);
+
 		game_render(&context, &state);
 		itu_lib_imgui_frame_end(&context);
 		SDL_RenderPresent(context.renderer);
 		itu_lib_context_frame_timing_update(&context);
 	}
+
+	TTF_Quit();
 }
