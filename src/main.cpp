@@ -15,23 +15,22 @@ const int COLLISION_KILLER				  = 0b01000;
 
 const int ENTITY_COUNT = 1000;
 const float ball_radius          = 0.3f;
-/*const float launcher_width       = 1.0f;
-const float launcher_height      = 3.0f;   // height of the launcher when it is not charged
-const float launcher_compression = 1.8f;   // how much the launcher shrinks at maximum charge
-const float launcher_margin      = 1.0f;   // distance between the launcher center and the right window edge
-const float launcher_bottom_y    = -8.0f;  // fixed bottom of the launcher (world space)*/
 
-const vec2f LAUNCHER_START_POS = {5.5, -6};
-
-
-const float power_min    = 5.0f;
-const float power_max    = 40.0f;
-const float charge_speed = 20.0f;          // power gained per second while E is held
+// launcher
+// The launcher is a thin plate on a spring. While holding SPACE it pushes the plate down with a force
+// that grows over time (power). Releasing SPACE removes the force and the spring fires the plate up.
+const float power_min    = 0.0f;
+const float power_max    = 520.0f;	// max downward force on the plate (N)
+// compression = F / k, where k = mass * (2 * PI * hertz)^2 (~227 N/m for hertz = 6)
+// mass = density * area
+// (area is from b2MakeBox(0.4, 0.1) so 0.8 * 0.2 = 0.16
+// shape_def.density = 1.0f in create_dynamic_box)
+const float charge_speed = 520.0f;	// force gained per second while SPACE is held (full charge takes ~1 s)
+const float launcher_spring_length = 3.0f;
 
 bool DEBUG_render_textures = true;
 bool DEBUG_render_outlines = false;
 bool DEBUG_physics = true;
-int DEBUG_simulation_type_current = 0;
 
 b2DebugDraw debug_draw;
 
@@ -98,12 +97,8 @@ struct Bouncy_Entity : Score_Entity
 
 struct PinballGameState
 {
-	LauncherPhase 			phase;
-	bool  					charging;
-	float 					power;
-	bool  					request_reset;
 
-	vec2f    				ball_position;
+	float 					power;
 	b2BodyId*			 	ball_body_id;
 
 	b2BodyId 				launcher_body_id;
@@ -120,18 +115,6 @@ struct PinballGameState
 	int 					lives;
 
 };
-
-// 0 = not charged, 1 = fully charged
-static float launcher_charge_t(PinballGameState* state)
-{
-	return (state->power - power_min) / (power_max - power_min);
-}
-
-/*static float launcher_current_height(PinballGameState* state)
-{
-	return launcher_height - launcher_charge_t(state) * launcher_compression;
-}*/
-
 
 static void entity_create(PinballGameState* state, Entity * entity, b2BodyId bodyId)
 {
@@ -441,8 +424,14 @@ static b2JointId create_joint_springing(PinballGameState* state, b2BodyId a_body
 
 	joint_def.enableSpring = true;
 	joint_def.collideConnected = true;
-	joint_def.hertz = 2.0f;
-	joint_def.dampingRatio = 0.5f;
+	joint_def.hertz = 6.0f; // higher hertz = stiffer spring (compresses less but also launches slower for the same force)
+	joint_def.dampingRatio = 0.1f;
+
+	// length + limits
+	joint_def.length = launcher_spring_length;
+	joint_def.enableLimit = true;
+	joint_def.minLength = 0.6f; // the plate can never be squashed below minLength
+	joint_def.maxLength = launcher_spring_length + 0.5f;
 
     joint_def.bodyIdA = a_body_id;
     joint_def.bodyIdB = *b_body_id;
@@ -505,16 +494,13 @@ static void game_reset(EngineContext* context, PinballGameState* state)
 	state->world_id = b2CreateWorld(&def_world);
 	b2World_SetHitEventThreshold(state->world_id, -5);
 
-	state->phase = LAUNCHER_PHASE_READY;
-	state->charging = false;
 	state->power = power_min;
-	state->request_reset = false;
 	state->score = 0;
 	state->lives = 3;
 
 	// ball: dynamic body, disabled while it rests on the launcher
 
-	create_new_ball(state, context, {5.5f, 0.0f}, ball_radius);
+	create_new_ball(state, context, {5.5f, -4.0f}, ball_radius);
 	
 	//SphereObject
 
@@ -550,11 +536,11 @@ static void game_reset(EngineContext* context, PinballGameState* state)
     create_joint_revolving(state, state->flipper_left_id, {-1.1, 0}, nullopt, {-3, -3.8}, vec2f{80, 0});
 	create_joint_revolving(state, state->flipper_right_id, {-1.1, 0}, nullopt, {3, -3.8}, vec2f{0, -80});
 
-	// launcher
-
-	state->launcher_body_id = create_dynamic_box(state, {5.5f, -6.0f}, {0.5f, 2.1f}, 0);
-
-	create_joint_springing(state, state->launcher_body_id, {0.0f, 0.0f}, nullopt, {5.5f, -5.0f});
+	// launcher: only the top moves
+														// plate rests at y = -5.0
+	state->launcher_body_id = create_dynamic_box(state, {5.5f, -5.0f}, {0.4f, 0.1f}, 0);
+																					// y = -8
+	create_joint_springing(state, state->launcher_body_id, {0.0f, 0.0f}, nullopt, {5.5f, -5.0f - launcher_spring_length});
 	create_joint_axislock(state, state->launcher_body_id, 'y');
 
 	// debug draw
@@ -569,7 +555,7 @@ static void game_reset(EngineContext* context, PinballGameState* state)
 
 static void game_update(EngineContext* context, PinballGameState* state)
 {
-	if(context->btn_isjustpressed[BTN_TYPE_DEBUG_RESET] || state->request_reset)
+	if(context->btn_isjustpressed[BTN_TYPE_DEBUG_RESET])
 		game_reset(context, state);
 
 	if(context->btn_isdown[BTN_TYPE_LEFT])
@@ -580,13 +566,11 @@ static void game_update(EngineContext* context, PinballGameState* state)
 
 	if(context->btn_isdown[BTN_TYPE_ACTION_0])
 	{
-		b2Body_ApplyLinearImpulseToCenter(state->launcher_body_id, b2Vec2{0.0f, --state->power}, true);
-		state->power = max(state->power, -60.0f);
+		state->power = min(state->power + charge_speed * context->delta, power_max);
+		b2Body_ApplyForceToCenter(state->launcher_body_id, b2Vec2{0.0f, -state->power}, true);
 	}
 	else
 		state->power = 0;
-	
-	// ↑ technically this is allowed but lowkey cursed xd
 	
 
 	{
@@ -691,6 +675,20 @@ static void game_render(EngineContext* context, PinballGameState* state)
         if(DEBUG_render_outlines)
             itu_lib_sprite_render_debug(context, &entity->sprite, &entity->transform);
     }
+
+	// launcher body (fixed bottom, top follows the plate)
+	{
+		float top_y = b2Body_GetPosition(state->launcher_body_id).y + 0.1f;
+
+		SDL_FRect world_rect;
+		world_rect.x = 5.5f - 0.4f;
+		world_rect.y = -7.9f;
+		world_rect.w = 0.8f;
+		world_rect.h = top_y - world_rect.y;
+
+		SDL_FRect r = itu_lib_context_rect_global_to_screen(context, world_rect);
+		itu_lib_render_screen_rect_fill(context->renderer, vec2f { r.x, r.y }, vec2f { r.w, r.h }, color { 1.0f, 0.753f, 0.796f, 1.0f }); // rgb(255, 192, 203)
+	}
 
 	{
 		TTF_Font* Sans = TTF_OpenFont("Sans.ttf", 24);
