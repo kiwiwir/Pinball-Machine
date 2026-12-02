@@ -20,12 +20,12 @@ const float ball_radius          = 0.3f;
 // The launcher is a thin plate on a spring. While holding SPACE it pushes the plate down with a force
 // that grows over time (power). Releasing SPACE removes the force and the spring fires the plate up.
 const float power_min    = 0.0f;
-const float power_max    = 520.0f;	// max downward force on the plate (N)
+const float power_max    = 4500.0f;	// max downward force on the plate (N)
 // compression = F / k, where k = mass * (2 * PI * hertz)^2 (~227 N/m for hertz = 6)
 // mass = density * area
 // (area is from b2MakeBox(0.4, 0.1) so 0.8 * 0.2 = 0.16
 // shape_def.density = 1.0f in create_dynamic_box)
-const float charge_speed = 520.0f;	// force gained per second while SPACE is held (full charge takes ~1 s)
+const float charge_speed = 4500.0f;	// force gained per second while SPACE is held (full charge takes ~1 s)
 const float launcher_spring_length = 3.0f;
 
 bool DEBUG_render_textures = true;
@@ -248,6 +248,10 @@ static b2BodyId create_new_ball(PinballGameState* state, EngineContext * context
 	body_def.position = b2Vec2{position.x, position.y};
 	body_def.isEnabled = true;
     body_def.rotation = b2MakeRot(-DEG_2_RAD * *rotation);
+	body_def.isBullet = true;
+	// todo update box2d and game works !!!
+	//bodyDef.safetyFactor = 0.01f;
+	body_def.enableSleep = false;
 
 	shape_def.density = 1;
 	shape_def.enableHitEvents = true;
@@ -367,6 +371,7 @@ static b2BodyId create_dynamic_box(PinballGameState* state, vec2f position, vec2
 	body_def.type     = b2_dynamicBody;
 	body_def.position = b2Vec2{position.x, position.y};
     body_def.rotation = b2MakeRot(-DEG_2_RAD * *rotation);
+	body_def.enableSleep = false;
 
 	shape_def.density 			  = 1.0f;
     shape_def.material.friction   = 0.0f;
@@ -538,7 +543,7 @@ static void game_reset(EngineContext* context, PinballGameState* state)
 
 	// launcher: only the top moves
 														// plate rests at y = -5.0
-	state->launcher_body_id = create_dynamic_box(state, {5.5f, -5.0f}, {0.4f, 0.1f}, 0);
+	state->launcher_body_id = create_dynamic_box(state, {5.5f, -5.0f}, {0.4f, 1.0f}, 0);
 																					// y = -8
 	create_joint_springing(state, state->launcher_body_id, {0.0f, 0.0f}, nullopt, {5.5f, -5.0f - launcher_spring_length});
 	create_joint_axislock(state, state->launcher_body_id, 'y');
@@ -678,7 +683,7 @@ static void game_render(EngineContext* context, PinballGameState* state)
 
 	// launcher body (fixed bottom, top follows the plate)
 	{
-		float top_y = b2Body_GetPosition(state->launcher_body_id).y + 0.1f;
+		float top_y = b2Body_GetPosition(state->launcher_body_id).y + 1.0f;
 
 		SDL_FRect world_rect;
 		world_rect.x = 5.5f - 0.4f;
