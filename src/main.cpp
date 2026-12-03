@@ -20,12 +20,12 @@ const float ball_radius          = 0.3f;
 // The launcher is a thin plate on a spring. While holding SPACE it pushes the plate down with a force
 // that grows over time (power). Releasing SPACE removes the force and the spring fires the plate up.
 const float power_min    = 0.0f;
-const float power_max    = 4500.0f;	// max downward force on the plate (N)
+const float power_max    = 4500.0f * 4;	// max downward force on the plate (N)
 // compression = F / k, where k = mass * (2 * PI * hertz)^2 (~227 N/m for hertz = 6)
 // mass = density * area
 // (area is from b2MakeBox(0.4, 0.1) so 0.8 * 0.2 = 0.16
 // shape_def.density = 1.0f in create_dynamic_box)
-const float charge_speed = 4500.0f;	// force gained per second while SPACE is held (full charge takes ~1 s)
+const float charge_speed = 4500.0f * 4;	// force gained per second while SPACE is held (full charge takes ~1 s)
 const float launcher_spring_length = 3.0f;
 
 bool DEBUG_render_textures = true;
@@ -107,6 +107,7 @@ struct PinballGameState
 
 	b2WorldId 				world_id;
 	SDL_Texture* 			atlas;
+	SDL_Texture* 			background;
 
 	map<b2BodyId, Entity*> 	entities;
 	list<b2ShapeId>			shape_ids;
@@ -162,7 +163,11 @@ static void entity_destroy(PinballGameState* state, b2BodyId bodyId)
 static void game_init(EngineContext* context, PinballGameState* state)
 {
 	itu_lib_input_set_mapping_keyboard(context, SDLK_A, BTN_TYPE_LEFT);
+	itu_lib_input_set_mapping_keyboard(context, SDLK_LEFT, BTN_TYPE_LEFT);
 	itu_lib_input_set_mapping_keyboard(context, SDLK_D, BTN_TYPE_RIGHT);
+	itu_lib_input_set_mapping_keyboard(context, SDLK_RIGHT, BTN_TYPE_RIGHT);
+	itu_lib_input_set_mapping_keyboard(context, SDLK_S, BTN_TYPE_ACTION_0);
+	itu_lib_input_set_mapping_keyboard(context, SDLK_DOWN, BTN_TYPE_ACTION_0);
 	itu_lib_input_set_mapping_keyboard(context, SDLK_SPACE, BTN_TYPE_ACTION_0);
 
 	itu_lib_input_set_mapping_keyboard(context, SDLK_F1, BTN_TYPE_DEBUG_F1);
@@ -171,6 +176,7 @@ static void game_init(EngineContext* context, PinballGameState* state)
 	state->entities = {};
 
 	state->atlas = itu_resources_texture_create(context, "data/kenney/tiny_dungeon_packed.png", SDL_SCALEMODE_NEAREST);
+	state->background = itu_resources_texture_create(context, "data/background.png", SDL_SCALEMODE_NEAREST);
 
 	state->world_id = { 0 };
 }
@@ -485,7 +491,7 @@ static void lose_life(PinballGameState* state, EngineContext * context, b2BodyId
 		SDL_Log("YOU LOSE");
 		return;
 	}
-	create_new_ball(state, context, {5.5f, 0.0f}, ball_radius);
+	create_new_ball(state, context, {6.5f, -6.0f}, ball_radius);
 }
 
 
@@ -505,7 +511,9 @@ static void game_reset(EngineContext* context, PinballGameState* state)
 
 	// ball: dynamic body, disabled while it rests on the launcher
 
-	create_new_ball(state, context, {5.5f, -4.0f}, ball_radius);
+	create_new_ball(state, context, {6.5f, -6.0f}, ball_radius);
+
+	/*
 	
 	//SphereObject
 
@@ -520,6 +528,7 @@ static void game_reset(EngineContext* context, PinballGameState* state)
 
 	// walls
 
+	
 	create_static_box(state, {0.5f, 8.0f}, {5.5f, 0.1f});
 	create_static_box(state, {0.5f, -8.0f}, {5.5f, 0.1f});
 	create_static_box(state, {-5.0f, 0.0f}, {0.1f, 8.0f});
@@ -528,10 +537,28 @@ static void game_reset(EngineContext* context, PinballGameState* state)
 	create_static_box(state, {5.5f, 7.5f}, {0.8f, 0.1f}, 45);
 	create_static_box(state, {-4.0f, -3.0f}, {1.3f, 0.1f}, 40);
 	create_static_box(state, {4.0f, -3.0f}, {1.3f, 0.1f}, -40);
+	*/
+
+	float w = 0.1;
+
+	// outer walls
+	create_static_box(state, {0.5,-13}, {6.5,w});
+	create_static_box(state, {0.5, 14}, {6.5,w});
+	create_static_box(state, {-6, 0.5}, {w,13.5});
+	create_static_box(state, { 7, 0.5}, {w,13.5});
+
+	// inside bottom
+	create_static_box(state, {6,-6}, {w, 7});
+	create_static_box(state, {-3.5,-9.5}, {2.5, w}, 34);
+	create_static_box(state, {3.5,-9.5}, {2.5, w}, -34);
+	create_static_box(state, {-4.5,-5.5}, {w, 1.5});
+	create_static_box(state, {4.5,-5.5}, {w, 1.5});
+	create_static_box(state, {-3,-8}, {1.25,w}, 34);
+	create_static_box(state, {3,-8}, {1.25,w}, -34);
 
 	// Dead zone
 
-	create_kill_zone(state, {0.0f, -7.0f}, {5.0f, 1.0f});
+	create_kill_zone(state, {0.0f, -12.5f}, {6.0f, 0.5f});
 
     // flippers
 
@@ -543,9 +570,9 @@ static void game_reset(EngineContext* context, PinballGameState* state)
 
 	// launcher: only the top moves
 														// plate rests at y = -5.0
-	state->launcher_body_id = create_dynamic_box(state, {5.5f, -5.0f}, {0.4f, 1.0f}, 0);
+	state->launcher_body_id = create_dynamic_box(state, {6.5f, -10.0f}, {0.4f, 1.0f}, 0);
 																					// y = -8
-	create_joint_springing(state, state->launcher_body_id, {0.0f, 0.0f}, nullopt, {5.5f, -5.0f - launcher_spring_length});
+	create_joint_springing(state, state->launcher_body_id, {0.0f, 0.0f}, nullopt, {6.5f, -10.0f - launcher_spring_length});
 	create_joint_axislock(state, state->launcher_body_id, 'y');
 
 	// debug draw
@@ -554,6 +581,26 @@ static void game_reset(EngineContext* context, PinballGameState* state)
 	debug_draw.drawShapes = true;
 	debug_draw.DrawSolidPolygonFcn = fn_box2d_wrapper_draw_polygon;
 	debug_draw.DrawSolidCircleFcn  = fn_box2d_wrapper_draw_circle;
+
+	// background img
+
+	b2BodyDef  body_def  = b2DefaultBodyDef();
+	Entity*    entity    = new Entity();
+
+	itu_lib_sprite_init(
+		&entity->sprite,
+		state->background,
+		itu_lib_sprite_get_source_rect(0, 0, 580, 1024)
+	);
+	
+	entity->transform.scale = vec2f{0.458, 0.458};
+
+	body_def.type     = b2_staticBody;
+	body_def.position = b2Vec2{0.5, 0.25};
+
+    entity->body_id = b2CreateBody(state->world_id, &body_def);
+
+	entity_create(state, entity, entity->body_id);
 }
 
 
@@ -686,8 +733,8 @@ static void game_render(EngineContext* context, PinballGameState* state)
 		float top_y = b2Body_GetPosition(state->launcher_body_id).y + 1.0f;
 
 		SDL_FRect world_rect;
-		world_rect.x = 5.5f - 0.4f;
-		world_rect.y = -7.9f;
+		world_rect.x = 6.5f - 0.4f;
+		world_rect.y = -12.9f;
 		world_rect.w = 0.8f;
 		world_rect.h = top_y - world_rect.y;
 
@@ -746,7 +793,8 @@ int main(void)
 	PinballGameState state = { };
 
 	config.application_name = "Pinball Machine";
-	config.step_per_second_fixed = 60;
+	config.step_per_second_fixed = 240;
+	config.window_h = 960;
 
 	itu_lib_context_init(&config, &context);
 	itu_lib_imgui_setup(&context, true);
