@@ -549,12 +549,21 @@ static void game_reset(EngineContext* context, PinballGameState* state)
 
 	// inside bottom
 	create_static_box(state, {6,-6}, {w, 7});
-	create_static_box(state, {-3.5,-9.5}, {2.5, w}, 34);
-	create_static_box(state, {3.5,-9.5}, {2.5, w}, -34);
-	create_static_box(state, {-4.5,-5.5}, {w, 1.5});
-	create_static_box(state, {4.5,-5.5}, {w, 1.5});
-	create_static_box(state, {-3,-8}, {1.25,w}, 34);
-	create_static_box(state, {3,-8}, {1.25,w}, -34);
+
+	create_static_box(state, {-3.8,-9.1}, {2.6, w}, 34);
+	create_static_box(state, {3.8,-9.1}, {2.6, w}, -34);
+
+	create_static_box(state, {-4.9,-5.3}, {w, 1.5});
+	create_static_box(state, {4.9,-5.3}, {w, 1.5});
+	create_static_box(state, {-3.76,-7.6}, {1.43,w}, 34);
+	create_static_box(state, {3.76,-7.6}, {1.43,w}, -34);
+	create_static_box(state, {-3.7,-7.3}, {1.5,w}, 34);
+	create_static_box(state, {3.7,-7.3}, {1.5,w}, -34);
+	
+	create_static_box(state, {-3.8,-4.9}, {w, 0.9});
+	create_static_box(state, {3.8,-4.9}, {w, 0.9});
+	create_static_box(state, {-3.3,-6.1}, {0.7,w}, 34);
+	create_static_box(state, {3.3,-6.1}, {0.7,w}, -34);
 
 	// Dead zone
 
@@ -562,11 +571,11 @@ static void game_reset(EngineContext* context, PinballGameState* state)
 
     // flippers
 
-	state->flipper_left_id = create_dynamic_box(state, {-2.2f, -4.5f}, {1.1f, 0.1f}, 40);
-	state->flipper_right_id = create_dynamic_box(state, {2.2f, -4.5f}, {1.1f, 0.1f}, 140);
+	state->flipper_left_id = create_dynamic_box(state, {-1.5f, -8.7f}, {1.0f, 0.1f},     34);
+	state->flipper_right_id = create_dynamic_box(state, {1.5f, -8.7f}, {1.0f, 0.1f}, 180-34);
 	
-    create_joint_revolving(state, state->flipper_left_id, {-1.1, 0}, nullopt, {-3, -3.8}, vec2f{80, 0});
-	create_joint_revolving(state, state->flipper_right_id, {-1.1, 0}, nullopt, {3, -3.8}, vec2f{0, -80});
+    create_joint_revolving(state, state->flipper_left_id, {-1.1, 0}, nullopt, {-2.5, -8.1}, vec2f{80, 0});
+	create_joint_revolving(state, state->flipper_right_id, {-1.1, 0}, nullopt, {2.5, -8.1}, vec2f{0, -80});
 
 	// launcher: only the top moves
 														// plate rests at y = -5.0
