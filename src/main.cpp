@@ -249,8 +249,7 @@ static b2BodyId create_new_ball(PinballGameState* state, EngineContext * context
 	body_def.isEnabled = true;
     body_def.rotation = b2MakeRot(-DEG_2_RAD * *rotation);
 	body_def.isBullet = true;
-	// todo update box2d and game works !!!
-	//bodyDef.safetyFactor = 0.01f;
+	body_def.safetyFactor = 0.01f;
 	body_def.enableSleep = false;
 
 	shape_def.density = 1;
@@ -406,10 +405,10 @@ static b2JointId create_joint_revolving(PinballGameState* state, b2BodyId a_body
 		joint_def.upperAngle = (-DEG_2_RAD * limits->y);
 	}
 
-    joint_def.bodyIdA = a_body_id;
-    joint_def.bodyIdB = *b_body_id;
-    joint_def.localAnchorA = {a_point.x, a_point.y};
-    joint_def.localAnchorB = {b_point.x, b_point.y};
+    joint_def.base.bodyIdA = a_body_id;
+    joint_def.base.bodyIdB = *b_body_id;
+    joint_def.base.localFrameA.p = {a_point.x, a_point.y};
+    joint_def.base.localFrameB.p = {b_point.x, b_point.y};
 
     return b2CreateRevoluteJoint(state->world_id, &joint_def);
 }
@@ -428,7 +427,7 @@ static b2JointId create_joint_springing(PinballGameState* state, b2BodyId a_body
 	}
 
 	joint_def.enableSpring = true;
-	joint_def.collideConnected = true;
+	joint_def.base.collideConnected = true;
 	joint_def.hertz = 6.0f; // higher hertz = stiffer spring (compresses less but also launches slower for the same force)
 	joint_def.dampingRatio = 0.1f;
 
@@ -438,10 +437,10 @@ static b2JointId create_joint_springing(PinballGameState* state, b2BodyId a_body
 	joint_def.minLength = 0.6f; // the plate can never be squashed below minLength
 	joint_def.maxLength = launcher_spring_length + 0.5f;
 
-    joint_def.bodyIdA = a_body_id;
-    joint_def.bodyIdB = *b_body_id;
-    joint_def.localAnchorA = {a_point.x, a_point.y};
-    joint_def.localAnchorB = {b_point.x, b_point.y};
+    joint_def.base.bodyIdA = a_body_id;
+    joint_def.base.bodyIdB = *b_body_id;
+    joint_def.base.localFrameA.p = {a_point.x, a_point.y};
+    joint_def.base.localFrameB.p = {b_point.x, b_point.y};
 
     return b2CreateDistanceJoint(state->world_id, &joint_def);
 }
@@ -457,15 +456,16 @@ static b2JointId create_joint_axislock(PinballGameState* state, b2BodyId a_body_
 	switch (axis)
 	{
 		case 'x':
-			joint_def.localAxisA = { 1.0f, 0.0f };
+			joint_def.base.localFrameA.q = b2MakeRotFromUnitVector({ 1.0f, 0.0f });
 			break;
 		case 'y':
-			joint_def.localAxisA = { 0.0f, 1.0f };
+			joint_def.base.localFrameA.q = b2MakeRotFromUnitVector({ 0.0f, 1.0f });
 			break;
 	}
-
-    joint_def.bodyIdA = a_body_id;
-    joint_def.bodyIdB = b_body_id;
+	
+	joint_def.base.localFrameB.q = joint_def.base.localFrameA.q;
+    joint_def.base.bodyIdA = a_body_id;
+    joint_def.base.bodyIdB = b_body_id;
 
     return b2CreatePrismaticJoint(state->world_id, &joint_def);
 }
@@ -550,13 +550,8 @@ static void game_reset(EngineContext* context, PinballGameState* state)
 
 	// debug draw
 
-	debug_draw.context = context;
-	debug_draw.drawShapes = true;
-	debug_draw.DrawSolidPolygonFcn = fn_box2d_wrapper_draw_polygon;
-	debug_draw.DrawSolidCircleFcn  = fn_box2d_wrapper_draw_circle;
+	itu_sys_physics_default_debuggin_setup(context, &debug_draw);
 }
-
-
 
 static void game_update(EngineContext* context, PinballGameState* state)
 {

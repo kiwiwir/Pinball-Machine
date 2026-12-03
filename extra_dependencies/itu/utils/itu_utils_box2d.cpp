@@ -60,7 +60,7 @@ void fn_box2d_wrapper_draw_polygon(b2Transform transform, const b2Vec2* vertices
 	itu_lib_render_screen_point(sdl_context->renderer, p, 5, {color_fill.r, color_fill.g, color_fill.b, 1.0f});
 }
 
-void fn_box2d_wrapper_draw_circle(b2Transform transform, float radius, b2HexColor b2_color, void* context)
+void fn_box2d_wrapper_draw_circle(b2WorldTransform transform, b2Vec2 center, float radius, b2HexColor b2_color, void* context)
 {
 	float angle_increment = TAU / 8;
 	b2Vec2 vertices[8];

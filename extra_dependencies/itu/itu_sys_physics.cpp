@@ -5,7 +5,7 @@ void TMP_log_event(const char* prefix, b2ShapeId a, b2ShapeId b);
 void itu_sys_physics_default_debuggin_setup(EngineContext* context, b2DebugDraw* debug_draw)
 {
     SDL_assert(debug_draw);
-    SDL_memset(debug_draw, 0, sizeof(b2DebugDraw));
+    *debug_draw = b2DefaultDebugDraw();
 
     debug_draw->context = context;
     debug_draw->drawShapes = true;
@@ -86,13 +86,14 @@ void itu_sys_physics_loop(EngineContext* context, void* game_state, b2WorldId b2
                     void* user_data_a = b2Body_GetUserData(id_body_a);
                     void* user_data_b = b2Body_GetUserData(id_body_b);
 
+                    b2ContactData data = b2Contact_GetData(event->contactId);
                     callbacks->fn_contact_beg(
                         context,
                         user_data_a,
                         event->shapeIdA,
                         user_data_b,
                         event->shapeIdB,
-                        &event->manifold
+                        &data.manifold
                     );
 
                     if(callbacks->asymmetric_contact_callbacks)
@@ -102,7 +103,7 @@ void itu_sys_physics_loop(EngineContext* context, void* game_state, b2WorldId b2
                             event->shapeIdB,
                             user_data_a,
                             event->shapeIdA,
-                            &event->manifold
+                            &data.manifold
                         );
                 }
 
@@ -297,4 +298,3 @@ void TMP_log_event(const char* prefix, b2ShapeId a, b2ShapeId b)
 // {
 //     b2World_Draw(sys_physics_data.world_id, &sys_physics_data.debug_draw);
 // }
-
