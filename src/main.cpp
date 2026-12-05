@@ -542,12 +542,14 @@ static void game_reset(EngineContext* context, PinballGameState* state)
 	float w = 0.1;
 
 	// outer walls
+
 	create_static_box(state, {0.5,-13}, {6.5,w});
 	create_static_box(state, {0.5, 14}, {6.5,w});
 	create_static_box(state, {-6, 0.5}, {w,13.5});
 	create_static_box(state, { 7, 0.5}, {w,13.5});
 
 	// inside bottom
+
 	create_static_box(state, {6,-6}, {w, 7});
 
 	create_static_box(state, {-3.8,-9.1}, {2.6, w}, 34);
@@ -565,6 +567,17 @@ static void game_reset(EngineContext* context, PinballGameState* state)
 	create_static_box(state, {-3.3,-6.1}, {0.7,w}, 34);
 	create_static_box(state, {3.3,-6.1}, {0.7,w}, -34);
 
+	// inside top
+
+	/*
+	create_static_box(state, {-5.2,-1.5}, {w, 0.8});
+	create_static_box(state, {-4.8,-0.5}, {w, 0.3}, 80);
+	
+	create_static_box(state, {-4.3,0.5}, {w, 1}, 18);
+	*/
+
+	create_static_box(state, {7, 4.0}, {w, 1}, -20);
+	
 	// Dead zone
 
 	create_kill_zone(state, {0.0f, -12.5f}, {6.0f, 0.5f});
