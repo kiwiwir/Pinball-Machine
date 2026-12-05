@@ -3,7 +3,7 @@
 #include <optional>
 #include <algorithm>
 
-#include <bits/stdc++.h>
+//#include <bits/stdc++.h>
 using namespace std;
 
 const float GRAVITY = -9.8f;
@@ -33,13 +33,6 @@ bool DEBUG_render_outlines = false;
 bool DEBUG_physics = true;
 
 b2DebugDraw debug_draw;
-
-
-enum LauncherPhase
-{
-	LAUNCHER_PHASE_READY,        // ball rests on the launcher
-	LAUNCHER_PHASE_BALL_IN_PLAY  // ball has been launched
-};
 
 enum EntityType
 {
@@ -107,6 +100,7 @@ struct PinballGameState
 
 	b2WorldId 				world_id;
 	SDL_Texture* 			atlas;
+	SDL_Texture* 			tex_ball;
 
 	map<b2BodyId, Entity*> 	entities;
 	list<b2ShapeId>			shape_ids;
@@ -171,6 +165,7 @@ static void game_init(EngineContext* context, PinballGameState* state)
 	state->entities = {};
 
 	state->atlas = itu_resources_texture_create(context, "data/kenney/tiny_dungeon_packed.png", SDL_SCALEMODE_NEAREST);
+	state->tex_ball = itu_resources_texture_create(context, "data/sprites/ball_sheet.png", SDL_SCALEMODE_LINEAR);
 
 	state->world_id = { 0 };
 }
@@ -230,19 +225,16 @@ static b2BodyId create_new_ball(PinballGameState* state, EngineContext * context
     b2Circle circle		 = { { 0, 0 }, scale };
 
 	Entity*    entity    = new Entity(PLAYERTYPE);
-	entity->transform.scale = vec2f{1, 1} * scale;
 	entity->transform.rotation = *rotation;
 	
+	// sprite
 	itu_lib_sprite_init(
 		&entity->sprite,
-		state->atlas,
-		itu_lib_sprite_get_source_rect(6, 7, 16, 16)
+		state->tex_ball,
+		SDL_FRect{ 0, 0, 500, 500 }
 	);
-
-	vec2f size = itu_lib_sprite_get_world_size(context, &entity->sprite, &entity->transform);
-	vec2f offset = -mul_element_wise(size, entity->sprite.pivot - vec2f{ 0.5f, 0.5f });
-	circle.center = b2Vec2{offset.x, offset.y};
-
+	vec2f sprite_size = itu_lib_sprite_get_world_size(context, &entity->sprite, &entity->transform);
+	entity->transform.scale = vec2f{1, 1} * (2.0f * scale / sprite_size.x); // ball sprite is 500x500 so it needs to be scaled down to match the ball radius
 
 	body_def.type      = b2_dynamicBody;
 	body_def.position = b2Vec2{position.x, position.y};
@@ -746,7 +738,7 @@ int main(void)
 	PinballGameState state = { };
 
 	config.application_name = "Pinball Machine";
-	config.step_per_second_fixed = 60;
+	config.step_per_second_fixed = 240; // to avoid ball going through other objects at high speed
 
 	itu_lib_context_init(&config, &context);
 	itu_lib_imgui_setup(&context, true);
