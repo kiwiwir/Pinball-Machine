@@ -3,7 +3,7 @@
 #include <optional>
 #include <algorithm>
 
-#include <bits/stdc++.h>
+//#include <bits/stdc++.h>
 using namespace std;
 
 const float GRAVITY = -9.8f;
